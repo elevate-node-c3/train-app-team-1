@@ -46,6 +46,10 @@ import {
   PaymentSucceededConsumer,
   createPaymentSucceededSubscriptions,
 } from './payment-succeeded.consumer.js';
+import {
+  RefundOutcomeConsumer,
+  createRefundOutcomeSubscriptions,
+} from './refund-outcome.consumer.js';
 import { BookingFlowService } from './services/booking-flow.service.js';
 import { BookingFlowWorker } from './booking-flow.worker.js';
 import {
@@ -130,12 +134,19 @@ export function paymentGrpcUrl(): string {
     FlowGrpcClientsService,
     BookingFlowWorker,
     PaymentSucceededConsumer,
+    RefundOutcomeConsumer,
     TypeOrmProcessedEventStore,
     { provide: PROCESSED_EVENT_STORE, useExisting: TypeOrmProcessedEventStore },
     {
       provide: EVENT_SUBSCRIPTIONS,
-      useFactory: createPaymentSucceededSubscriptions,
-      inject: [PaymentSucceededConsumer],
+      useFactory: (
+        ps: PaymentSucceededConsumer,
+        ro: RefundOutcomeConsumer,
+      ) => [
+        ...createPaymentSucceededSubscriptions(ps),
+        ...createRefundOutcomeSubscriptions(ro),
+      ],
+      inject: [PaymentSucceededConsumer, RefundOutcomeConsumer],
     },
     MessageRepublisher,
     EventFailureRouter,

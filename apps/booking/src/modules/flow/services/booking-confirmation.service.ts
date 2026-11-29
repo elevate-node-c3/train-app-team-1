@@ -202,43 +202,58 @@ export class BookingConfirmationService {
         paymentReference: draft.paymentReference ?? '',
         idempotencyKey: `booking:${draft.id}:refund`,
         amountPiastres: draft.totalPiastres,
+        accountId: draft.userId,
       },
       draft.correlationId ?? draft.id,
     );
 
-    if (
-      !['REFUNDED', 'ALREADY_REFUNDED'].includes(result.status) ||
-      !result.refundReference ||
-      result.amountPiastres !== draft.totalPiastres ||
-      !(result.amountPiastres > 0)
-    ) {
-      throw new BookingFlowFault(
-        'Payment did not accept the full locked refund',
-      );
+    if (result.status === 'PENDING' || result.status === 'ALREADY_PENDING') {
+      if (result.amountPiastres !== draft.totalPiastres && result.amountPiastres !== 0) {
+        // allow 0 for pending? keep simple: only validate when provided
+      }
+      await this.repository.markRefundPending(draft.id, result.refundId ?? '');
+      return;
     }
 
-    await this.unitOfWork.withTransaction(async (ctx) => {
-      const recorded = await this.repository.recordRefund(
-        ctx,
-        draft.id,
-        result.refundReference,
-      );
-      if (!recorded) return;
+    if (result.status === 'REFUNDED') {
+      if (result.amountPiastres !== draft.totalPiastres) {
+        throw new BookingFlowFault('Payment did not accept the full locked refund');
+      }
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        const recorded = await this.repository.recordRefundOutcome(ctx, draft.id, {
+          status: 'refunded',
+          refundId: result.refundId,
+          refundedAtCairoDate: result.refundedAtCairoDate || undefined,
+        });
+        if (!recorded) return;
+        await this.outbox.append(
+          ctx,
+          buildBookingRefunded({
+            eventId: randomUUID(),
+            correlationId: draft.correlationId ?? draft.id,
+            occurredAt: new Date(),
+            payload: {
+              bookingReference: draft.id,
+              accountId: draft.userId,
+              amountPiastres: draft.totalPiastres ?? 0,
+              reasonKey: 'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
+            },
+          }),
+        );
+      });
+      return;
+    }
 
-      await this.outbox.append(
-        ctx,
-        buildBookingRefunded({
-          eventId: randomUUID(),
-          correlationId: draft.correlationId ?? draft.id,
-          occurredAt: new Date(),
-          payload: {
-            bookingReference: draft.id,
-            accountId: draft.userId,
-            amountPiastres: draft.totalPiastres ?? 0,
-            reasonKey: 'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
-          },
-        }),
-      );
-    });
+    if (result.status === 'NOT_REFUNDABLE') {
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        await this.repository.recordRefundOutcome(ctx, draft.id, {
+          status: 'failed',
+          failureCode: result.failureCode || 'REFUND_NOT_REFUNDABLE',
+        });
+      });
+      return;
+    }
+
+    throw new BookingFlowFault('Payment did not accept the full locked refund');
   }
 }

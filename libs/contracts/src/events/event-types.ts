@@ -31,6 +31,8 @@ export const EVENT_TYPES = {
   ticketCancelled: 'ticket.cancelled',
   paymentSucceeded: 'payment.charge.succeeded',
   paymentFailed: 'payment.charge.failed',
+  refundCompleted: 'payment.refund.completed',
+  refundFailed: 'payment.refund.failed',
 } as const;
 
 export type EventTypeName = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];

@@ -80,4 +80,7 @@ export class RefundChargeRequestDto implements RefundChargeRequest {
   @IsNotEmpty()
   @MaxLength(MAX_IDEMPOTENCY_KEY_LENGTH)
   idempotencyKey!: string;
+
+  @IsUUID()
+  accountId!: string;
 }

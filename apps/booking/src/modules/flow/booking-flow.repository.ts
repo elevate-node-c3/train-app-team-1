@@ -402,13 +402,80 @@ export class BookingFlowRepository {
     const result = (await entityManagerOf(ctx).query(
       `UPDATE booking_draft
           SET flow_state = 'refunded', status = 'CANCELLED',
-              refund_reference = $2, refunded_at = now(),
+              refund_reference = $2, refunded_at_cairo_date = $3,
                saga_step = 'refunded', payment_client_secret = NULL,
                resume_next_attempt_at = NULL, saga_attempts = 0, updated_at = now()
          WHERE id = $1 AND flow_state = 'refunding' AND NOT charge_cancelled
            AND settlement_outcome = 'no_seats'
         RETURNING id`,
-      [id, reference],
+      [id, reference, null],
+    )) as { id: string }[];
+    return unwrapQueryResult<{ id: string }>(result).length > 0;
+  }
+
+  async markRefundPending(id: string, refundId: string): Promise<boolean> {
+    const result = await this.drafts
+      .createQueryBuilder()
+      .update(BookingDraftEntity)
+      .set({
+        sagaStep: 'refund_pending',
+        refundReference: refundId,
+        resumeNextAttemptAt: null,
+        sagaAttempts: 0,
+        updatedAt: () => 'now()',
+      })
+      .where('id = :id', { id })
+      .andWhere('flow_state = :fs', { fs: 'refunding' })
+      .andWhere('saga_step = :ss', { ss: 'refunding' })
+      .andWhere("settlement_outcome = 'no_seats'")
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
+
+  async recordRefundOutcome(
+    ctx: TransactionContext,
+    id: string,
+    input: {
+      status: 'refunded' | 'failed';
+      refundId?: string | null;
+      refundedAtCairoDate?: string;
+      failureCode?: string | null;
+      reconciled?: boolean;
+    },
+  ): Promise<boolean> {
+    if (input.status === 'refunded') {
+      const allowedSteps = input.reconciled
+        ? "('refund_pending', 'refunding', 'refund_failed')"
+        : "('refund_pending', 'refunding')";
+      const result = (await entityManagerOf(ctx).query(
+        `UPDATE booking_draft
+            SET flow_state = 'refunded', status = 'CANCELLED',
+                refund_reference = COALESCE($2, refund_reference),
+                refunded_at_cairo_date = $3,
+                refund_failure_code = NULL,
+                saga_step = 'refunded', payment_client_secret = NULL,
+                resume_next_attempt_at = NULL, saga_attempts = 0, updated_at = now()
+          WHERE id = $1 AND flow_state = 'refunding'
+            AND saga_step IN ${allowedSteps}
+            AND NOT charge_cancelled
+            AND settlement_outcome = 'no_seats'
+            AND (refund_reference IS NULL OR refund_reference = $2)
+         RETURNING id`,
+        [id, input.refundId ?? null, input.refundedAtCairoDate ?? null],
+      )) as { id: string }[];
+      return unwrapQueryResult<{ id: string }>(result).length > 0;
+    }
+    const result = (await entityManagerOf(ctx).query(
+      `UPDATE booking_draft
+          SET saga_step = 'refund_failed',
+              refund_failure_code = $2,
+              resume_next_attempt_at = NULL,
+              updated_at = now()
+        WHERE id = $1 AND flow_state = 'refunding'
+          AND saga_step IN ('refund_pending', 'refund_failed', 'refunding', 'refunded')
+          AND (refund_reference IS NULL OR refund_reference = $3)
+        RETURNING id`,
+      [id, input.failureCode ?? null, input.refundId ?? null],
     )) as { id: string }[];
     return unwrapQueryResult<{ id: string }>(result).length > 0;
   }

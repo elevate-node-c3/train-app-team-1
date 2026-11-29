@@ -444,8 +444,10 @@ describe('PaymentDoubleService.refund', () => {
     );
     expect(result).toEqual({
       status: 'REFUNDED',
-      refundReference: `refund_${CHARGE}`,
+      refundId: null,
       amountPiastres: 6955,
+      failureCode: '',
+      refundedAtCairoDate: '',
     });
     expect(charges.find((c) => c.id === CHARGE)).toMatchObject({
       status: 'refunded',
@@ -464,8 +466,10 @@ describe('PaymentDoubleService.refund', () => {
 
     expect(result).toEqual({
       status: 'REFUNDED',
-      refundReference: `refund_${CHARGE}`,
+      refundId: null,
       amountPiastres: 7750,
+      failureCode: '',
+      refundedAtCairoDate: '',
     });
     expect(charges.find((c) => c.id === CHARGE)?.refundAmountPiastres).toBe(
       7750,
@@ -477,8 +481,10 @@ describe('PaymentDoubleService.refund', () => {
     const first = await service.refund(refundRequest({ amountPiastres: 7750 }));
     expect(first).toEqual({
       status: 'REFUNDED',
-      refundReference: `refund_${CHARGE}`,
+      refundId: null,
       amountPiastres: 7750,
+      failureCode: '',
+      refundedAtCairoDate: '',
     });
 
     const replay = await service.refund(
@@ -486,8 +492,10 @@ describe('PaymentDoubleService.refund', () => {
     );
     expect(replay).toEqual({
       status: 'ALREADY_REFUNDED',
-      refundReference: `refund_${CHARGE}`,
+      refundId: null,
       amountPiastres: 7750,
+      failureCode: '',
+      refundedAtCairoDate: '',
     });
     expect(repository.refundSucceeded).toHaveBeenCalledTimes(1);
   });
@@ -519,8 +527,10 @@ describe('PaymentDoubleService.refund', () => {
 
     expect(result).toEqual({
       status: 'ALREADY_REFUNDED',
-      refundReference: `refund_${CHARGE}`,
+      refundId: null,
       amountPiastres: 6955,
+      failureCode: '',
+      refundedAtCairoDate: '',
     });
     expect(repository.refundSucceeded).not.toHaveBeenCalled();
   });
@@ -538,8 +548,10 @@ describe('PaymentDoubleService.refund', () => {
       service.refund(refundRequest({ bookingReference: STARTED_ONLY })),
     ).resolves.toEqual({
       status: 'NOT_REFUNDABLE',
-      refundReference: '',
+      refundId: null,
       amountPiastres: 0,
+      failureCode: 'CHARGE_NOT_REFUNDABLE',
+      refundedAtCairoDate: '',
     });
     expect(repository.refundSucceeded).not.toHaveBeenCalled();
   });
@@ -559,6 +571,6 @@ describe('PaymentDoubleService.refund', () => {
     expect(
       charges.find((c) => c.id === CHARGE)?.refundAmountPiastres,
     ).toBe(6955);
-    expect(results[0].refundReference).toBe(results[1].refundReference);
+    expect(results[0].refundId).toBe(results[1].refundId);
   });
 });

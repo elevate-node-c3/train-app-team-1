@@ -22,18 +22,18 @@ export class BookingRefundedConsumer implements EventHandlerPort {
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
     const payload = parseBookingRefundedEvent(envelope);
-    const email = await this.recipients.emailFor(payload.accountId);
+    const recipient = await this.recipients.recipientFor(payload.accountId);
 
-    const content = renderBookingRefundedEmail(payload);
+    const content = renderBookingRefundedEmail(payload, recipient.language);
     await this.emails.send({
-      to: email,
+      to: recipient.email,
       subject: content.subject,
       text: content.text,
       html: content.html,
     });
 
     this.logger.log(
-      `Refund email sent to ${maskEmail(email)} for booking ${payload.bookingReference} (event ${envelope.id})`,
+      `Refund email sent to ${maskEmail(recipient.email)} for booking ${payload.bookingReference} (event ${envelope.id})`,
     );
     return { status: 'handled' };
   }

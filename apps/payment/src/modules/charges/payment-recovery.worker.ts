@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { SchemaReadinessGate } from '@app/common/persistence/schema-readiness.gate.js';
 import { ChargeWebhookService } from './services/charge-webhook.service.js';
+import { RefundWebhookService } from './services/refund-webhook.service.js';
+import { RefundExecutionWorker } from './workers/refund-execution.worker.js';
 import { PaymentIntentService } from './services/payment-intent.service.js';
 import { StripeEventRepository } from './repositories/stripe-event.repository.js';
 import { paymentRecoveryEnabled } from '../../config/env.schema.js';
@@ -23,6 +25,8 @@ export class PaymentRecoveryWorker
 
   constructor(
     private readonly webhooks: ChargeWebhookService,
+    private readonly refundWebhooks: RefundWebhookService,
+    private readonly refunds: RefundExecutionWorker,
     private readonly intents: PaymentIntentService,
     private readonly events: StripeEventRepository,
     private readonly schema: SchemaReadinessGate,
@@ -41,6 +45,10 @@ export class PaymentRecoveryWorker
 
   async scan(): Promise<void> {
     await this.webhooks.processPending();
+    await this.refundWebhooks.processPending();
+    await this.refunds.runOnce();
+    await this.refundWebhooks.reconcile();
+    await this.refundWebhooks.processPending();
     await this.intents.recoverPending();
     await this.webhooks.processPending();
     const { rejectedStripeEvents } = await this.events.recoveryCounts();

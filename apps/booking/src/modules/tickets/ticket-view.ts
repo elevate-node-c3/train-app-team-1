@@ -74,11 +74,28 @@ function canCancel(ticket: IssuedTicket, now: Date): boolean {
 }
 
 /**
- * Refund statuses are PAY-3's. TODO(TA-110): read them from PAY-3 once
- * booking learns them; only 'pending' is written this sprint.
+ * PAY-3 traveller-facing refund projection. The traveller never sees "Failed".
  */
-function refundStatusOf(ticket: IssuedTicket): string {
-  return ticket.refundStatus ?? '';
+function refundProjection(ticket: IssuedTicket): {
+  refundStatus: string;
+  refundDate: string;
+  refundDelayMessageCode: string;
+} {
+  const status = ticket.refundStatus ?? null;
+  if (status === 'pending') {
+    return { refundStatus: 'In Progress', refundDate: 'Pending', refundDelayMessageCode: '' };
+  }
+  if (status === 'refunded') {
+    return {
+      refundStatus: 'Refunded',
+      refundDate: ticket.refundedAtCairoDate ?? '',
+      refundDelayMessageCode: '',
+    };
+  }
+  if (status === 'failed') {
+    return { refundStatus: 'In Progress', refundDate: 'Pending', refundDelayMessageCode: 'REFUND_DELAYED' };
+  }
+  return { refundStatus: '', refundDate: '', refundDelayMessageCode: '' };
 }
 
 export function toTicketCard(ticket: IssuedTicket, now: Date): TicketCard {
@@ -101,7 +118,7 @@ export function toTicketCard(ticket: IssuedTicket, now: Date): TicketCard {
     currency: BOOKING_CURRENCY,
     status: ticket.status,
     statusReason: ticket.statusReason ?? '',
-    refundStatus: refundStatusOf(ticket),
+    ...refundProjection(ticket),
     allowedActions: allowedActionsOf(ticket, now),
   };
 }
