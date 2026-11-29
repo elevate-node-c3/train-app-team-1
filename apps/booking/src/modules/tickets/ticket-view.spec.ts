@@ -107,7 +107,36 @@ describe('toTicketCard', () => {
       issuedTicket({ refundStatus: 'pending' }),
       BEFORE_DEPARTURE,
     );
-    expect(card.refundStatus).toBe('pending');
+    expect(card.refundStatus).toBe('In Progress');
+    expect(card.refundDate).toBe('Pending');
+    expect(card.refundDelayMessageCode).toBe('');
+  });
+
+  it('maps a refunded ticket to Refunded with the Cairo date', () => {
+    const card = toTicketCard(
+      issuedTicket({ refundStatus: 'refunded', refundedAtCairoDate: '2026-01-02' }),
+      BEFORE_DEPARTURE,
+    );
+    expect(card.refundStatus).toBe('Refunded');
+    expect(card.refundDate).toBe('2026-01-02');
+    expect(card.refundDelayMessageCode).toBe('');
+  });
+
+  it('maps a failed refund to In Progress / Pending / REFUND_DELAYED', () => {
+    const card = toTicketCard(
+      issuedTicket({ refundStatus: 'failed' }),
+      BEFORE_DEPARTURE,
+    );
+    expect(card.refundStatus).toBe('In Progress');
+    expect(card.refundDate).toBe('Pending');
+    expect(card.refundDelayMessageCode).toBe('REFUND_DELAYED');
+  });
+
+  it('maps a ticket with no refund to empty values', () => {
+    const card = toTicketCard(issuedTicket(), BEFORE_DEPARTURE);
+    expect(card.refundStatus).toBe('');
+    expect(card.refundDate).toBe('');
+    expect(card.refundDelayMessageCode).toBe('');
   });
 
   it('carries a cancellation reason', () => {

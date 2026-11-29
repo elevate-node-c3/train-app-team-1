@@ -21,6 +21,62 @@ enum CircuitState {
   HALF_OPEN,
 }
 
+/**
+ * A request-level Stripe refusal: no Refund object exists, so there is no
+ * webhook to wait for. Dispatch failures that may have reached Stripe stay
+ * `DEPENDENCY_UNAVAILABLE` and follow the ambiguous replay path instead.
+ */
+export class StripeRefundRejectedError extends PaymentError {
+  constructor(
+    readonly failureCode: string,
+    readonly failureMessage: string,
+    readonly retryable: boolean,
+  ) {
+    super(ErrorCode.REFUND_NOT_RETRYABLE);
+    this.name = 'StripeRefundRejectedError';
+  }
+}
+
+const DEFINITIVE_REFUND_HTTP_STATUSES = [400, 401, 402, 403, 404, 409] as const;
+const RETRYABLE_STRIPE_REFUND_CODES = [
+  'card_declined',
+  'expired_card',
+  'incorrect_cvc',
+  'insufficient_funds',
+  'processing_error',
+] as const;
+
+function definitiveRefundRejection(
+  error: unknown,
+): StripeRefundRejectedError | null {
+  if (!error || typeof error !== 'object') return null;
+  const candidate = error as {
+    statusCode?: unknown;
+    code?: unknown;
+    message?: unknown;
+  };
+  const status = Number(candidate.statusCode);
+  if (
+    !DEFINITIVE_REFUND_HTTP_STATUSES.some(
+      (definitive) => definitive === status,
+    )
+  ) {
+    // 429 and 5xx are transient; a request may still be in flight at Stripe.
+    return null;
+  }
+  const failureCode =
+    typeof candidate.code === 'string' && candidate.code.length > 0
+      ? candidate.code
+      : `stripe_http_${status}`;
+  return new StripeRefundRejectedError(
+    failureCode,
+    typeof candidate.message === 'string'
+      ? candidate.message
+      : `Stripe rejected the refund request (HTTP ${status})`,
+    (RETRYABLE_STRIPE_REFUND_CODES as readonly string[]).includes(failureCode),
+  );
+}
+
 @Injectable()
 export class StripeService {
   private readonly logger = new Logger(StripeService.name);
@@ -72,8 +128,9 @@ export class StripeService {
       if (timeoutId) clearTimeout(timeoutId);
       this.onSuccess();
       return result;
-    } catch {
+    } catch (error: unknown) {
       if (timeoutId) clearTimeout(timeoutId);
+      if (error instanceof StripeRefundRejectedError) throw error;
       this.onFailure();
       this.logger.error('Stripe call failed');
       throw new PaymentError(ErrorCode.DEPENDENCY_UNAVAILABLE, 30);
@@ -295,5 +352,62 @@ export class StripeService {
       signature,
       this.settings.webhookSecret,
     );
+  }
+
+  async retrieveRefund(refundId: string): Promise<Stripe.Refund> {
+    return await this.executeWithBreaker(async () => {
+      return await this.stripeClient.refunds.retrieve(refundId);
+    });
+  }
+
+  async listRefundsByCharge(
+    chargeId: string,
+    startingAfter?: string,
+  ): Promise<{ data: Stripe.Refund[]; hasMore: boolean }> {
+    const result = await this.executeWithBreaker(async () => {
+      return await this.stripeClient.refunds.list({
+        charge: chargeId,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+    });
+    return { data: result.data, hasMore: result.has_more };
+  }
+
+  async createRefund(input: {
+    paymentIntentId: string;
+    amountPiastres: number;
+    idempotencyKey: string;
+    metadata: {
+      refund_id: string;
+      attempt_id: string;
+      booking_reference: string;
+      scope: string;
+      ticket_id: string | null;
+    };
+  }): Promise<{ stripeRefundId: string; status: Stripe.Refund.Status }> {
+    const refund = await this.executeWithBreaker(async () => {
+      try {
+        return await this.stripeClient.refunds.create(
+          {
+            payment_intent: input.paymentIntentId,
+            amount: input.amountPiastres,
+            metadata: {
+              refund_id: input.metadata.refund_id,
+              attempt_id: input.metadata.attempt_id,
+              booking_reference: input.metadata.booking_reference,
+              scope: input.metadata.scope,
+              ticket_id: input.metadata.ticket_id ?? '',
+            },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+      } catch (error: unknown) {
+        const rejected = definitiveRefundRejection(error);
+        if (rejected) throw rejected;
+        throw error;
+      }
+    });
+    return { stripeRefundId: refund.id, status: refund.status };
   }
 }

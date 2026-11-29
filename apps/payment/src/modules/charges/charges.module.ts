@@ -3,7 +3,7 @@ import {
   TICKET_CANCELLED_EVENT_TYPE,
   TICKET_CANCELLED_VERSION,
 } from '@app/contracts';
-import { MessagingModule } from '@app/messaging';
+import { MessagingModule, OutboxModule } from '@app/messaging';
 import { EventConsumerService } from '@app/messaging/consumer/event-consumer.service.js';
 import { EventFailureRouter } from '@app/messaging/consumer/event-failure-router.js';
 import type { EventHandlerPort } from '@app/messaging/consumer/event-handler.port.js';
@@ -22,6 +22,9 @@ import { PaymentIntentService } from './services/payment-intent.service.js';
 import { PaymentGrpcController } from './payment.grpc.controller.js';
 import { ChargesPersistenceModule } from './charges-persistence.module.js';
 import { PaymentRecoveryWorker } from './payment-recovery.worker.js';
+import { RefundService } from './services/refund.service.js';
+import { RefundExecutionWorker } from './workers/refund-execution.worker.js';
+import { RefundOperationsService } from './operations/refund-operations.service.js';
 import {
   PAYMENT_TICKET_CANCELLED_QUEUE,
   TicketCancelledTopologyService,
@@ -43,12 +46,15 @@ export function createTicketCancelledSubscriptions(
 
 /** Owns charges and their refunds, including async ticket cancellation. */
 @Module({
-  imports: [MessagingModule, CardsModule, ChargesPersistenceModule],
+  imports: [MessagingModule, CardsModule, ChargesPersistenceModule, OutboxModule],
   controllers: [PaymentGrpcController],
   providers: [
     PaymentDoubleService,
     PaymentIntentService,
     PaymentRecoveryWorker,
+    RefundService,
+    RefundExecutionWorker,
+    RefundOperationsService,
     TicketCancelledTopologyService,
     TicketCancelledConsumer,
     TypeOrmProcessedEventStore,

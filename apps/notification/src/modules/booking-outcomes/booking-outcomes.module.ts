@@ -6,6 +6,8 @@ import {
   BOOKING_SEATS_CHANGED_EVENT_TYPE,
   BOOKING_SEATS_CHANGED_VERSION,
   IDENTITY_PACKAGE_NAME,
+  REFUND_COMPLETED_EVENT_TYPE,
+  REFUND_COMPLETED_VERSION,
   TICKET_CANCELLED_EVENT_TYPE,
   TICKET_CANCELLED_VERSION,
   getIdentityProtoPath,
@@ -24,6 +26,7 @@ import { MessagingModule } from '@app/messaging';
 import { ProfileCompletedModule } from '../profile-completed/profile-completed.module.js';
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { BookingRefundedConsumer } from './consumers/booking-refunded.consumer.js';
+import { RefundCompletedConsumer } from './consumers/refund-completed.consumer.js';
 import { SeatsChangedConsumer } from './consumers/seats-changed.consumer.js';
 import { TicketCancelledConsumer } from './consumers/ticket-cancelled.consumer.js';
 import {
@@ -34,11 +37,13 @@ import {
 export const SEATS_CHANGED_QUEUE = 'notification.booking.seats-changed';
 export const BOOKING_REFUNDED_QUEUE = 'notification.booking.refunded';
 export const TICKET_CANCELLED_QUEUE = 'notification.ticket.cancelled';
+export const REFUND_COMPLETED_QUEUE = 'notification.payment.refund.completed';
 
 export function createBookingOutcomeSubscriptions(
   seatsChanged: SeatsChangedConsumer,
   refunded: BookingRefundedConsumer,
   ticketCancelled: TicketCancelledConsumer,
+  refundCompleted: RefundCompletedConsumer,
 ): EventSubscription[] {
   return [
     {
@@ -60,6 +65,13 @@ export function createBookingOutcomeSubscriptions(
       version: TICKET_CANCELLED_VERSION,
       queueName: TICKET_CANCELLED_QUEUE,
       handler: ticketCancelled,
+      retryIndefinitely: true,
+    },
+    {
+      eventType: REFUND_COMPLETED_EVENT_TYPE,
+      version: REFUND_COMPLETED_VERSION,
+      queueName: REFUND_COMPLETED_QUEUE,
+      handler: refundCompleted,
       retryIndefinitely: true,
     },
   ];
@@ -94,6 +106,7 @@ export function createBookingOutcomeSubscriptions(
     SeatsChangedConsumer,
     BookingRefundedConsumer,
     TicketCancelledConsumer,
+    RefundCompletedConsumer,
     NotificationRecipientService,
     NodemailerEmailSender,
     TypeOrmProcessedEventStore,
@@ -104,7 +117,12 @@ export function createBookingOutcomeSubscriptions(
     {
       provide: EVENT_SUBSCRIPTIONS,
       useFactory: createBookingOutcomeSubscriptions,
-      inject: [SeatsChangedConsumer, BookingRefundedConsumer, TicketCancelledConsumer],
+      inject: [
+        SeatsChangedConsumer,
+        BookingRefundedConsumer,
+        TicketCancelledConsumer,
+        RefundCompletedConsumer,
+      ],
     },
     MessageRepublisher,
     EventFailureRouter,

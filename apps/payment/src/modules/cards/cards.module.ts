@@ -8,6 +8,7 @@ import { SavedCardsService } from './services/saved-cards.service.js';
 import { SavedCardsGrpcController } from './controllers/saved-cards.grpc.controller.js';
 import { StripeWebhookController } from './controllers/stripe-webhook.controller.js';
 import { ChargeWebhookService } from '../charges/services/charge-webhook.service.js';
+import { RefundWebhookService } from '../charges/services/refund-webhook.service.js';
 import { ChargesPersistenceModule } from '../charges/charges-persistence.module.js';
 
 @Module({
@@ -17,7 +18,7 @@ import { ChargesPersistenceModule } from '../charges/charges-persistence.module.
     ChargesPersistenceModule,
   ],
   controllers: [SavedCardsGrpcController, StripeWebhookController],
-  providers: [StripeService, SavedCardsService, ChargeWebhookService],
-  exports: [SavedCardsService, StripeService, ChargeWebhookService],
+  providers: [StripeService, SavedCardsService, ChargeWebhookService, RefundWebhookService],
+  exports: [SavedCardsService, StripeService, ChargeWebhookService, RefundWebhookService],
 })
 export class CardsModule {}

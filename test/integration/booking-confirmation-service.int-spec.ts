@@ -12,14 +12,21 @@ import type { DataSource } from 'typeorm';
 import { DataSourceInitializer } from '@app/common/persistence/data-source-initializer.js';
 import { TypeOrmUnitOfWork } from '@app/common/persistence/typeorm-unit-of-work.js';
 import { TypeOrmOutboxRepository } from '@app/messaging';
-import type { SettlementSnapshot } from '@app/contracts';
+import {
+  REFUND_COMPLETED_EVENT_TYPE,
+  REFUND_COMPLETED_VERSION,
+  cairoCivilDateOf,
+  type SettlementSnapshot,
+} from '@app/contracts';
 
 import { BookingDraftEntity } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
 import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
+import { RefundOutcomeConsumer } from '../../apps/booking/src/modules/flow/refund-outcome.consumer.js';
 import type { FlowGrpcClientsService } from '../../apps/booking/src/modules/flow/services/flow-grpc-clients.service.js';
 import { TicketIssuerService } from '../../apps/booking/src/modules/flow/services/ticket-issuer.service.js';
 import { BookingConfirmationService } from '../../apps/booking/src/modules/flow/services/booking-confirmation.service.js';
+import { TicketsRepository } from '../../apps/booking/src/modules/tickets/tickets.repository.js';
 import {
   bookingDataSource,
   closeBookingDataSource,
@@ -34,12 +41,15 @@ import {
 
 const BOOKING = randomUUID();
 const OWNER = randomUUID();
+const REFUND_ID = randomUUID();
 const OUTBOUND = randomUUID();
 const RETURN = randomUUID();
 
 let ds: DataSource;
 let repository: BookingFlowRepository;
 let service: BookingConfirmationService;
+let unitOfWork: TypeOrmUnitOfWork;
+let outbox: TypeOrmOutboxRepository;
 let inventory: { settleHold: ReturnType<typeof vi.fn> };
 let payment: { refundCharge: ReturnType<typeof vi.fn> };
 
@@ -109,17 +119,62 @@ async function given(props: {
 
 async function read(bookingReference: string) {
   const [row] = await ds.query(
-    `SELECT flow_state, status, total_piastres, settlement_outcome, saga_step
+    `SELECT flow_state, status, total_piastres, settlement_outcome, saga_step,
+            refund_reference, refunded_at_cairo_date
        FROM booking_draft WHERE id = $1`,
     [bookingReference],
   );
-  return row as {
+  const typed = row as {
     flow_state: string;
     status: string;
     total_piastres: number;
     settlement_outcome: string | null;
     saga_step: string | null;
+    refund_reference: string | null;
+    refunded_at_cairo_date: string | Date | null;
   };
+  return {
+    ...typed,
+    refunded_at_cairo_date: typed.refunded_at_cairo_date
+      ? cairoCivilDateOf(new Date(typed.refunded_at_cairo_date))
+      : null,
+  };
+}
+
+async function deliverRefundCompleted(
+  overrides: Partial<{
+    refundId: string;
+    amountPiastres: number;
+    attemptNumber: number;
+    refundedAtCairoDate: string;
+  }> = {},
+): Promise<void> {
+  const consumer = new RefundOutcomeConsumer(
+    repository,
+    new TicketsRepository(ds.getRepository(TicketEntity)),
+    unitOfWork,
+    outbox,
+  );
+  await consumer.handle({
+    id: randomUUID(),
+    type: REFUND_COMPLETED_EVENT_TYPE,
+    version: REFUND_COMPLETED_VERSION,
+    occurredAt: new Date().toISOString(),
+    correlationId: 'corr-1',
+    producer: 'payment',
+    payload: {
+      refundId: overrides.refundId ?? REFUND_ID,
+      attemptId: randomUUID(),
+      attemptNumber: overrides.attemptNumber ?? 1,
+      scope: 'booking',
+      ticketId: null,
+      bookingReference: BOOKING,
+      accountId: OWNER,
+      amountPiastres: overrides.amountPiastres ?? 6955,
+      refundedAtCairoDate: overrides.refundedAtCairoDate ?? '2026-11-29',
+      reconciled: false,
+    },
+  });
 }
 
 async function ticketCount(bookingReference: string): Promise<number> {
@@ -164,16 +219,18 @@ beforeEach(async () => {
     ds.getRepository(TicketEntity),
   );
   const initializer = new DataSourceInitializer(ds);
-  const unitOfWork = new TypeOrmUnitOfWork(initializer);
-  const outbox = new TypeOrmOutboxRepository(initializer);
+  unitOfWork = new TypeOrmUnitOfWork(initializer);
+  outbox = new TypeOrmOutboxRepository(initializer);
   const ticketIssuer = new TicketIssuerService(testTicketSigner());
 
   inventory = { settleHold: vi.fn() };
   payment = {
     refundCharge: vi.fn().mockResolvedValue({
-      status: 'REFUNDED',
-      refundReference: 'refund_1',
+      status: 'PENDING',
+      refundId: REFUND_ID,
       amountPiastres: 6955,
+      failureCode: '',
+      refundedAtCairoDate: '',
     }),
   };
   const clients = {
@@ -255,9 +312,19 @@ describe('BookingConfirmationService.run', () => {
       expect.objectContaining({ idempotencyKey: `booking:${BOOKING}:refund` }),
       'corr-1',
     );
+    const pending = await read(BOOKING);
+    expect(pending.flow_state).toBe('refunding');
+    expect(pending.status).toBe('PENDING');
+    expect(pending.saga_step).toBe('refund_pending');
+    expect(pending.refund_reference).toBe(REFUND_ID);
+    expect(await outboxEventTypes()).toEqual([]);
+
+    await deliverRefundCompleted();
     const row = await read(BOOKING);
     expect(row.flow_state).toBe('refunded');
     expect(row.status).toBe('CANCELLED');
+    expect(row.saga_step).toBe('refunded');
+    expect(row.refunded_at_cairo_date).toBe('2026-11-29');
     expect(await ticketCount(BOOKING)).toBe(0);
     const refunded = await outboxRow('booking.refunded');
     expect(refunded.payload.amountPiastres).toBe(6955);
@@ -286,9 +353,14 @@ describe('BookingConfirmationService.run', () => {
     await given({ settlementOutcome: 'no_seats', sagaStep: 'settled' });
     await service.run(BOOKING);
     await Promise.all([service.run(BOOKING), service.run(BOOKING)]);
+    expect((await read(BOOKING)).saga_step).toBe('refund_pending');
+    expect(await outboxEventTypes()).toEqual([]);
+    expect(await ticketCount(BOOKING)).toBe(0);
+
+    await deliverRefundCompleted();
+    await deliverRefundCompleted();
     expect((await read(BOOKING)).flow_state).toBe('refunded');
     expect(await outboxEventTypes()).toEqual(['booking.refunded']);
-    expect(await ticketCount(BOOKING)).toBe(0);
   });
 
   it('finishes a refund despite a stale pre-success cancellation response', async () => {
@@ -301,14 +373,20 @@ describe('BookingConfirmationService.run', () => {
     payment.refundCharge.mockImplementation(async () => {
       await repository.markChargeCancelled(BOOKING);
       return {
-        status: 'REFUNDED',
-        refundReference: 'refund_1',
+        status: 'PENDING',
+        refundId: REFUND_ID,
         amountPiastres: 6955,
+        failureCode: '',
+        refundedAtCairoDate: '',
       };
     });
     await service.run(BOOKING);
-    expect((await read(BOOKING)).flow_state).toBe('refunded');
+    expect((await read(BOOKING)).saga_step).toBe('refund_pending');
     expect((await repository.findById(BOOKING))?.chargeCancelled).toBe(false);
+    expect(await outboxEventTypes()).toEqual([]);
+
+    await deliverRefundCompleted();
+    expect((await read(BOOKING)).flow_state).toBe('refunded');
     expect(await outboxEventTypes()).toEqual(['booking.refunded']);
   });
 
@@ -342,20 +420,56 @@ describe('BookingConfirmationService.run', () => {
   });
 
   it.each([
-    { status: 'NOT_REFUNDABLE', refundReference: '', amountPiastres: 0 },
-    { status: 'REFUNDED', refundReference: 'refund_1', amountPiastres: 3000 },
-    { status: 'REFUNDED', refundReference: '', amountPiastres: 6955 },
+    {
+      status: 'NOT_REFUNDABLE',
+      refundId: null,
+      amountPiastres: 0,
+      failureCode: 'CHARGE_NOT_REFUNDABLE',
+      refundedAtCairoDate: '',
+    },
+    {
+      status: 'REFUNDED',
+      refundId: REFUND_ID,
+      amountPiastres: 3000,
+      failureCode: '',
+      refundedAtCairoDate: '2026-11-29',
+    },
   ])(
     'keeps a rejected or incomplete refund owed: $status/$amountPiastres',
     async (result) => {
       await given({ settlementOutcome: 'no_seats', sagaStep: 'settled' });
       await service.run(BOOKING);
       payment.refundCharge.mockResolvedValue(result);
-      await expect(service.run(BOOKING)).rejects.toThrow('full locked refund');
+      if (result.status === 'NOT_REFUNDABLE') {
+        await expect(service.run(BOOKING)).resolves.toBeUndefined();
+        expect((await read(BOOKING)).saga_step).toBe('refund_failed');
+      } else {
+        await expect(service.run(BOOKING)).rejects.toThrow('full locked refund');
+        expect((await read(BOOKING)).saga_step).toBe('refunding');
+      }
       expect((await read(BOOKING)).flow_state).toBe('refunding');
       expect(await outboxEventTypes()).toEqual([]);
     },
   );
+
+  it('finalizes a synchronous full REFUNDED answer once', async () => {
+    await given({ settlementOutcome: 'no_seats', sagaStep: 'settled' });
+    await service.run(BOOKING);
+    payment.refundCharge.mockResolvedValue({
+      status: 'REFUNDED',
+      refundId: REFUND_ID,
+      amountPiastres: 6955,
+      failureCode: '',
+      refundedAtCairoDate: '2026-11-29',
+    });
+    await service.run(BOOKING);
+    await service.run(BOOKING);
+    const row = await read(BOOKING);
+    expect(row.flow_state).toBe('refunded');
+    expect(row.saga_step).toBe('refunded');
+    expect(row.refunded_at_cairo_date).toBe('2026-11-29');
+    expect(await outboxEventTypes()).toEqual(['booking.refunded']);
+  });
 
   it('keeps the refund owed and retries when payment refuses', async () => {
     payment.refundCharge.mockRejectedValueOnce(new Error('Stripe is down'));

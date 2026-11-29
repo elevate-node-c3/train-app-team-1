@@ -21,6 +21,54 @@ export class TicketsRepository {
     private readonly tickets: Repository<TicketEntity>,
   ) {}
 
+  async markTicketRefundOutcome(
+    ticketId: string,
+    bookingReference: string,
+    input: {
+      status: 'refunded' | 'failed';
+      refundedAtCairoDate?: string | null;
+      attemptNumber?: number | null;
+      failureCode?: string | null;
+      reconciled?: boolean;
+    },
+  ): Promise<boolean> {
+    if (input.status === 'refunded') {
+      // Ordinary completion: Pending -> Refunded only.
+      // Reconciliation completion: Failed -> Refunded allowed only with reconciled=true.
+      // A different attempt number alone never authorizes Failed -> Refunded.
+      const guard = input.reconciled
+        ? "refund_status IS NULL OR refund_status IN ('pending','failed')"
+        : "refund_status IS NULL OR refund_status = 'pending'";
+      const result = await this.tickets
+        .createQueryBuilder()
+        .update(TicketEntity)
+        .set({
+          refundStatus: 'refunded',
+          refundedAtCairoDate: input.refundedAtCairoDate ?? null,
+          refundAttemptNumber: input.attemptNumber ?? null,
+          refundFailureCode: null,
+        })
+        .where('id = :id', { id: ticketId })
+        .andWhere('booking_reference = :br', { br: bookingReference })
+        .andWhere(guard, { an: input.attemptNumber ?? -1 })
+        .execute();
+      return (result.affected ?? 0) > 0;
+    }
+    const result = await this.tickets
+      .createQueryBuilder()
+      .update(TicketEntity)
+      .set({
+        refundStatus: 'failed',
+        refundFailureCode: input.failureCode ?? null,
+        refundAttemptNumber: input.attemptNumber ?? null,
+        refundedAtCairoDate: null,
+      })
+      .where('id = :id', { id: ticketId })
+      .andWhere('booking_reference = :br', { br: bookingReference })
+      .andWhere("refund_status IS NULL OR refund_status IN ('pending','refunded')")
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
   async findById(id: string): Promise<IssuedTicket | null> {
     const ticket = await this.tickets.findOne({ where: { id } });
     return isIssued(ticket) ? ticket : null;
@@ -100,6 +148,9 @@ type TicketPageRow = {
   status_changed_at: Date | null;
   refund_status: TicketEntity['refundStatus'];
   refund_piastres: TicketEntity['refundPiastres'];
+  refunded_at_cairo_date: TicketEntity['refundedAtCairoDate'];
+  refund_attempt_number: TicketEntity['refundAttemptNumber'];
+  refund_failure_code: TicketEntity['refundFailureCode'];
   bucket: number;
   sort_key: string;
 };
@@ -124,5 +175,8 @@ function ticketOf(row: TicketPageRow): TicketEntity {
     statusChangedAt: row.status_changed_at,
     refundStatus: row.refund_status,
     refundPiastres: row.refund_piastres,
+    refundedAtCairoDate: row.refunded_at_cairo_date,
+    refundAttemptNumber: row.refund_attempt_number,
+    refundFailureCode: row.refund_failure_code,
   });
 }

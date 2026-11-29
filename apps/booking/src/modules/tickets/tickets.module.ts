@@ -19,6 +19,6 @@ import { TicketsRepository } from './tickets.repository.js';
   imports: [TypeOrmModule.forFeature([TicketEntity])],
   controllers: [TicketsGrpcController],
   providers: [TicketsRepository, TicketsService, TicketSignerService],
-  exports: [TicketSignerService],
+  exports: [TicketSignerService, TicketsRepository],
 })
 export class TicketsModule {}

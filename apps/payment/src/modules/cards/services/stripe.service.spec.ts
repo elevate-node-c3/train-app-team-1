@@ -149,3 +149,111 @@ describe('StripeService', () => {
     },
   );
 });
+
+describe('StripeService.createRefund', () => {
+  let service: StripeService;
+  let mockDataSource: { query: ReturnType<typeof vi.fn>; transaction: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    vi.stubEnv('STRIPE_SECRET_KEY', 'sk_test_validForStripeServiceTests123');
+    const query = vi.fn();
+    mockDataSource = {
+      query,
+      transaction: vi.fn(
+        async (work: (manager: { query: typeof query }) => Promise<unknown>) =>
+          work({ query }),
+      ),
+    };
+    service = new StripeService(mockDataSource as unknown as DataSource);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('calls stripe.refunds.create with payment_intent, amount, metadata, and idempotencyKey', async () => {
+    const stripeMock = (service as any).stripeClient;
+    stripeMock.refunds = {
+      create: vi.fn().mockResolvedValue({ id: 're_1', status: 'succeeded' }),
+    };
+
+    const result = await service.createRefund({
+      paymentIntentId: 'pi_123',
+      amountPiastres: 7750,
+      idempotencyKey: 'ticket:t1:refund:1',
+      metadata: {
+        refund_id: 'r-1',
+        attempt_id: 'a-1',
+        booking_reference: 'b-1',
+        scope: 'ticket',
+        ticket_id: 't-1',
+      },
+    });
+
+    expect(result).toEqual({ stripeRefundId: 're_1', status: 'succeeded' });
+    expect(stripeMock.refunds.create).toHaveBeenCalledWith(
+      {
+        payment_intent: 'pi_123',
+        amount: 7750,
+        metadata: {
+          refund_id: 'r-1',
+          attempt_id: 'a-1',
+          booking_reference: 'b-1',
+          scope: 'ticket',
+          ticket_id: 't-1',
+        },
+      },
+      { idempotencyKey: 'ticket:t1:refund:1' },
+    );
+  });
+
+  it('forwards a null ticket_id as an empty string', async () => {
+    const stripeMock = (service as any).stripeClient;
+    stripeMock.refunds = {
+      create: vi.fn().mockResolvedValue({ id: 're_2', status: 'pending' }),
+    };
+
+    const result = await service.createRefund({
+      paymentIntentId: 'pi_123',
+      amountPiastres: 5000,
+      idempotencyKey: 'booking:b:refund:1',
+      metadata: {
+        refund_id: 'r-2',
+        attempt_id: 'a-2',
+        booking_reference: 'b-2',
+        scope: 'booking',
+        ticket_id: null,
+      },
+    });
+
+    expect(result).toEqual({ stripeRefundId: 're_2', status: 'pending' });
+    expect(stripeMock.refunds.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({ ticket_id: '' }),
+      }),
+      { idempotencyKey: 'booking:b:refund:1' },
+    );
+  });
+
+  it('propagates Stripe errors as PaymentError DEPENDENCY_UNAVAILABLE', async () => {
+    const stripeMock = (service as any).stripeClient;
+    stripeMock.refunds = {
+      create: vi.fn().mockRejectedValue(new Error('Stripe API unreachable')),
+    };
+
+    await expect(
+      service.createRefund({
+        paymentIntentId: 'pi_123',
+        amountPiastres: 1000,
+        idempotencyKey: 'k',
+        metadata: {
+          refund_id: 'r',
+          attempt_id: 'a',
+          booking_reference: 'b',
+          scope: 'ticket',
+          ticket_id: 't',
+        },
+      }),
+    ).rejects.toMatchObject({ code: 'DEPENDENCY_UNAVAILABLE' });
+  });
+});

@@ -5,6 +5,7 @@ import {
   Headers,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Query,
 } from '@nestjs/common';
@@ -19,11 +20,14 @@ import {
   type ListAuditResult,
   type PublishTimetableResult,
 } from './operations.service.js';
-
+import { RefundOperationsService } from './refund-operations.service.js';
 /** Check shape, role, and retry keys; catalog owns business rules. */
 @Controller('operations')
 export class OperationsController {
-  constructor(private readonly operations: OperationsService) {}
+  constructor(
+    private readonly operations: OperationsService,
+    private readonly refunds: RefundOperationsService,
+  ) {}
 
   @Post('timetables')
   @RequireRole('operator')
@@ -55,5 +59,24 @@ export class OperationsController {
   @RequireRole('operator')
   async listAudit(@Query() query: ListAuditQueryDto): Promise<ListAuditResult> {
     return this.operations.listAudit(query);
+  }
+
+  @Get('refunds')
+  @RequireRole('operator')
+  async listFailedRefunds(@Query('limit') limit?: string) {
+    return this.refunds.listFailedRefunds(limit ? Number(limit) : undefined);
+  }
+
+  @Post('refunds/:refundId/retry')
+  @RequireRole('operator')
+  @HttpCode(HttpStatus.CREATED)
+  async retryRefund(
+    @Param('refundId') refundId: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.refunds.retryRefund(
+      refundId,
+      requireIdempotencyKey(idempotencyKey),
+    );
   }
 }

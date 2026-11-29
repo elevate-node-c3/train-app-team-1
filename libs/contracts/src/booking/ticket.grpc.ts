@@ -92,6 +92,8 @@ export interface TicketCard {
   statusReason: string;
   /** '' until PAY-3 reports one. */
   refundStatus: string;
+  refundDate: string;
+  refundDelayMessageCode: string;
   allowedActions: TicketActions;
 }
 

@@ -336,6 +336,22 @@ export const MESSAGE: Record<string, { ar: string; en: string }> = {
     ar: 'تغيرت نسبة الاسترداد منذ آخر مرة تحققت منها، يرجى المراجعة والتأكيد مرة أخرى',
     en: 'The refund amount changed since you last checked — review and confirm again',
   },
+  [ErrorCode.REFUND_LIMIT_EXCEEDED]: {
+    ar: 'يتجاوز هذا الاسترداد المبلغ المدفوع',
+    en: 'This refund would exceed the amount charged',
+  },
+  [ErrorCode.REFUND_NOT_FOUND]: {
+    ar: 'عملية الاسترداد غير موجودة',
+    en: 'Refund not found',
+  },
+  [ErrorCode.REFUND_NOT_RETRYABLE]: {
+    ar: 'عملية الاسترداد هذه غير قابلة لإعادة المحاولة',
+    en: 'This refund is not eligible for retry',
+  },
+  REFUND_DELAYED: {
+    ar: 'تأخر تنفيذ الاسترداد، وسنحدّثك عند اكتماله',
+    en: 'The refund is delayed; we will update you when it completes',
+  },
 };
 
 /** Defaults to Arabic for missing, unsupported or wildcard Accept-Language. */

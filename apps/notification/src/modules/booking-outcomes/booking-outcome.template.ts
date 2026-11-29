@@ -1,6 +1,8 @@
-﻿import type {
+﻿import { formatTicketDate, formatTicketFare } from '@app/common';
+import type {
   BookingRefundedPayloadV1,
   BookingSeatsChangedPayloadV1,
+  RefundCompletedPayloadV1,
   SupportedLanguage,
   TicketCancelledPayloadV1,
 } from '@app/contracts';
@@ -33,24 +35,142 @@ export function renderSeatsChangedEmail(
   return { subject: 'Your seats have changed', text, html };
 }
 
+const BOOKING_REFUNDED_COPY: Readonly<
+  Record<
+    SupportedLanguage,
+    {
+      subject: string;
+      intro: (code: string) => string;
+      introHtml: (code: string) => string;
+      refundedPrefix: string;
+      refundedSuffix: string;
+    }
+  >
+> = {
+  en: {
+    subject: 'Your booking was refunded in full',
+    intro: (code) => `Booking ${code} could not be confirmed.`,
+    introHtml: (code) =>
+      `Booking <strong>${escapeHtml(code)}</strong> could not be confirmed.`,
+    refundedPrefix: 'You have been refunded',
+    refundedSuffix: 'in full.',
+  },
+  ar: {
+    subject: 'تم استرداد مبلغ الحجز بالكامل',
+    intro: (code) => `تعذر تأكيد الحجز ${code}.`,
+    introHtml: (code) =>
+      `تعذر تأكيد الحجز <strong>${escapeHtml(code)}</strong>.`,
+    refundedPrefix: 'تم استرداد مبلغ',
+    refundedSuffix: 'بالكامل.',
+  },
+};
+
 export function renderBookingRefundedEmail(
-  payload: Pick<BookingRefundedPayloadV1, 'bookingReference' | 'amountPiastres'>,
+  payload: Pick<
+    BookingRefundedPayloadV1,
+    'bookingReference' | 'amountPiastres'
+  >,
+  language: SupportedLanguage,
 ): EmailContent {
-  const amountEgp = (payload.amountPiastres / 100).toFixed(2);
-  const text = [
-    `Booking ${payload.bookingReference} could not be confirmed.`,
-    `You have been refunded ${amountEgp} EGP in full.`,
-  ].join('\n');
+  const copy = BOOKING_REFUNDED_COPY[language];
+  const amount = formatTicketFare(payload.amountPiastres, language);
+  const intro = copy.intro(payload.bookingReference);
+  const refunded = `${copy.refundedPrefix} ${amount} ${copy.refundedSuffix}`;
+  const text = [intro, refunded].join('\n');
+  const dir = language === 'ar' ? 'rtl' : 'ltr';
+  const align = language === 'ar' ? 'right' : 'left';
   const html = `
-    <div dir="ltr">
-      <p>Booking <strong>${escapeHtml(payload.bookingReference)}</strong> could not be confirmed.</p>
-      <p>You have been refunded <strong>${escapeHtml(amountEgp)} EGP</strong> in full.</p>
+    <div dir="${dir}" lang="${language}" style="text-align:${align};font-family:Arial,Tahoma,sans-serif">
+      <p>${copy.introHtml(payload.bookingReference)}</p>
+      <p>${escapeHtml(copy.refundedPrefix)} <strong>${escapeHtml(amount)}</strong> ${escapeHtml(copy.refundedSuffix)}</p>
     </div>
   `;
-  return { subject: 'Your booking was refunded in full', text, html };
+  return { subject: copy.subject, text, html };
 }
 
-const COPY: Readonly<
+const REFUND_COMPLETED_COPY: Readonly<
+  Record<
+    SupportedLanguage,
+    {
+      subject: (code: string) => string;
+      intro: (code: string, amount: string) => string;
+      bookingReference: string;
+      ticketReference: string;
+      amount: string;
+      refundDate: string;
+      bankNote: string;
+    }
+  >
+> = {
+  en: {
+    subject: (code) => `Your refund for booking ${code} is confirmed`,
+    intro: (code, amount) =>
+      `Stripe has confirmed your refund of ${amount} for booking ${code}.`,
+    bookingReference: 'Booking reference',
+    ticketReference: 'Ticket reference',
+    amount: 'Refund amount',
+    refundDate: 'Refund date',
+    bankNote:
+      'Your bank may take some time to show the refund on your statement.',
+  },
+  ar: {
+    subject: (code) => `تأكيد استرداد مبلغ الحجز ${code}`,
+    intro: (code, amount) => `أكد Stripe استرداد مبلغ ${amount} للحجز ${code}.`,
+    bookingReference: 'رقم الحجز',
+    ticketReference: 'مرجع التذكرة',
+    amount: 'المبلغ المسترد',
+    refundDate: 'تاريخ الاسترداد',
+    bankNote: 'قد يستغرق ظهور المبلغ المسترد في حسابك البنكي بعض الوقت.',
+  },
+};
+
+export function renderRefundCompletedEmail(
+  payload: Pick<
+    RefundCompletedPayloadV1,
+    'bookingReference' | 'ticketId' | 'amountPiastres' | 'refundedAtCairoDate'
+  >,
+  language: SupportedLanguage,
+): EmailContent {
+  const copy = REFUND_COMPLETED_COPY[language];
+  const amount = formatTicketFare(payload.amountPiastres, language);
+  const refundDate = formatTicketDate(payload.refundedAtCairoDate, language);
+  const rows: [string, string][] = [
+    [copy.bookingReference, payload.bookingReference],
+    [copy.amount, amount],
+    [copy.refundDate, refundDate],
+  ];
+  if (payload.ticketId) {
+    rows.splice(1, 0, [copy.ticketReference, payload.ticketId]);
+  }
+
+  const intro = copy.intro(payload.bookingReference, amount);
+  const text = [
+    intro,
+    '',
+    ...rows.map(([label, value]) => `${label}: ${value}`),
+    '',
+    copy.bankNote,
+  ].join('\n');
+  const dir = language === 'ar' ? 'rtl' : 'ltr';
+  const align = language === 'ar' ? 'right' : 'left';
+  const html = `
+    <div dir="${dir}" lang="${language}" style="text-align:${align};font-family:Arial,Tahoma,sans-serif">
+      <p>${escapeHtml(intro)}</p>
+      <table style="border-collapse:collapse;text-align:${align}">
+        ${rows
+          .map(
+            ([label, value]) =>
+              `<tr><td style="color:#5f6b76;padding:2px 12px 2px 0">${escapeHtml(label)}</td><td style="padding:2px 12px 2px 0"><strong>${escapeHtml(value)}</strong></td></tr>`,
+          )
+          .join('')}
+      </table>
+      <p style="color:#5f6b76">${escapeHtml(copy.bankNote)}</p>
+    </div>
+  `;
+  return { subject: copy.subject(payload.bookingReference), text, html };
+}
+
+const TICKET_CANCELLED_COPY: Readonly<
   Record<
     SupportedLanguage,
     {
@@ -76,7 +196,8 @@ const COPY: Readonly<
   },
   ar: {
     subject: (code) => `تأكيد إلغاء التذكرة`,
-    intro: (code) => `تم إلغاء تذكرتك بنجاح. تجد أدناه تفاصيل التذكرة ومبلغ الاسترداد المطلوب.`,
+    intro: (code) =>
+      `تم إلغاء تذكرتك بنجاح. تجد أدناه تفاصيل التذكرة ومبلغ الاسترداد المطلوب.`,
     seat: 'رقم المقعد',
     coach: 'رقم العربة',
     seatLabel: 'رقم المقعد',
@@ -90,7 +211,7 @@ export function renderTicketCancelledEmail(
   language: SupportedLanguage,
 ): EmailContent {
   const amountEgp = (payload.refundPiastres / 100).toFixed(2);
-  const copy = COPY[language];
+  const copy = TICKET_CANCELLED_COPY[language];
   const seatLine =
     language === 'ar'
       ? `${copy.coach}: ${payload.coachNumber}، ${copy.seatLabel}: ${payload.seatNumber}`

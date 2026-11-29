@@ -48,12 +48,18 @@ export class StripeEventRepository {
 
   async claimPending(
     ctx: TransactionContext,
+    kind: 'charge' | 'refund' = 'charge',
   ): Promise<StripeEventRecord | undefined> {
+    const typeCondition =
+      kind === 'refund'
+        ? "(event.type LIKE 'refund.%' OR event.type = 'charge.refunded')"
+        : "event.type LIKE 'payment_intent.%'";
     return (
       (await entityManagerOf(ctx)
         .getRepository(StripeEventEntity)
         .createQueryBuilder('event')
         .where('processed_at IS NULL AND next_attempt_at <= now()')
+        .andWhere(typeCondition)
         .orderBy('received_at', 'ASC')
         .addOrderBy('id', 'ASC')
         .setLock('pessimistic_write')

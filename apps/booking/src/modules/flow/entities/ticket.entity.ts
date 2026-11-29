@@ -101,17 +101,26 @@ export class TicketEntity {
   // TA-109: cancellation bookkeeping. Null until a ticket is cancelled.
   // -------------------------------------------------------------------------
 
-  /** Only 'pending' is written here; TA-110 owns the refund lifecycle. */
+  /** PAY-3 owns the refund lifecycle; cancellation only seeds 'pending'. */
   @Column({
     name: 'refund_status',
     type: 'varchar',
     length: 16,
     nullable: true,
   })
-  refundStatus!: 'pending' | null;
+  refundStatus!: 'pending' | 'refunded' | 'failed' | null;
 
   @Column({ name: 'refund_piastres', type: 'integer', nullable: true })
   refundPiastres!: number | null;
+
+  @Column({ name: 'refunded_at_cairo_date', type: 'date', nullable: true })
+  refundedAtCairoDate!: string | null;
+
+  @Column({ name: 'refund_attempt_number', type: 'integer', nullable: true })
+  refundAttemptNumber!: number | null;
+
+  @Column({ name: 'refund_failure_code', type: 'text', nullable: true })
+  refundFailureCode!: string | null;
 
   @Column({
     name: 'cancellation_idempotency_key',

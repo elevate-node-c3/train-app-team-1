@@ -216,8 +216,10 @@ message TicketCard {
   string currency = 15;
   string status = 16;              // active | cancelled | voided
   string statusReason = 17;        // '' unless cancelled or voided
-  string refundStatus = 18;        // '' until PAY-3 reports one
-  TicketActions allowedActions = 19;
+  string refundStatus = 18;        // traveller-facing label: '', 'In Progress', 'Refunded'
+  string refundDate = 19;          // 'Pending' or 'YYYY-MM-DD'
+  string refundDelayMessageCode = 20; // '' or 'REFUND_DELAYED'
+  TicketActions allowedActions = 21;
 }
 
 message TicketPage {
