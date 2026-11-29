@@ -2,6 +2,9 @@ import { DataSource } from 'typeorm';
 
 import { migrations } from '../../../apps/payment/src/database/migrations/index.js';
 import { PaymentChargeEntity } from '../../../apps/payment/src/modules/charges/entities/payment-charge.entity.js';
+import { RefundEntity } from '../../../apps/payment/src/modules/charges/entities/refund.entity.js';
+import { RefundAttemptEntity } from '../../../apps/payment/src/modules/charges/entities/refund-attempt.entity.js';
+import { RefundRetryAuditEntity } from '../../../apps/payment/src/modules/charges/entities/refund-retry-audit.entity.js';
 import { StripeEventEntity } from '../../../apps/payment/src/modules/charges/entities/stripe-event.entity.js';
 import { PaymentCustomerEntity } from '../../../apps/payment/src/modules/cards/entities/payment-customer.entity.js';
 import { SavedCardEntity } from '../../../apps/payment/src/modules/cards/entities/saved-card.entity.js';
@@ -19,6 +22,9 @@ export const PAYMENT_DATABASE_URL =
 
 /** Every payment table, children before parents, for truncation. */
 export const PAYMENT_TABLES = [
+  'refund_retry_audit',
+  'refund_attempt',
+  'refund',
   'stripe_event',
   'payment_charge',
   'saved_card',
@@ -52,6 +58,9 @@ export async function paymentDataSource(): Promise<DataSource> {
       StripeEventEntity,
       PaymentCustomerEntity,
       SavedCardEntity,
+      RefundEntity,
+      RefundAttemptEntity,
+      RefundRetryAuditEntity,
     ],
     extra: { connectionTimeoutMillis: 5000 },
   });

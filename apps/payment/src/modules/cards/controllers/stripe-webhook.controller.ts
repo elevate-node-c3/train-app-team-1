@@ -13,6 +13,7 @@ import type Stripe from 'stripe';
 import { StripeService } from '../services/stripe.service.js';
 import { SavedCardsService } from '../services/saved-cards.service.js';
 import { ChargeWebhookService } from '../../charges/services/charge-webhook.service.js';
+import { RefundWebhookService } from '../../charges/services/refund-webhook.service.js';
 
 interface RawBodyRequest extends Request {
   rawBody?: Buffer;
@@ -26,6 +27,7 @@ export class StripeWebhookController {
     private readonly stripeService: StripeService,
     private readonly savedCardsService: SavedCardsService,
     private readonly chargeWebhooks: ChargeWebhookService,
+    private readonly refundWebhooks: RefundWebhookService,
   ) {}
 
   @Post('stripe')
@@ -54,6 +56,11 @@ export class StripeWebhookController {
     if (event.type.startsWith('payment_intent.')) {
       // The charge inbox earns the 2xx; the saga decision happens after.
       await this.chargeWebhooks.record(event);
+    } else if (
+      event.type.startsWith('refund.') ||
+      event.type === 'charge.refunded'
+    ) {
+      await this.refundWebhooks.record(event);
     } else {
       await this.savedCardsService.handleWebhookEvent(event);
     }

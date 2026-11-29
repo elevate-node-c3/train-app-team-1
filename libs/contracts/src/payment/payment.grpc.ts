@@ -46,13 +46,47 @@ export interface RefundChargeRequest {
   idempotencyKey: string;
   /** What booking decided to return, not the whole charge by default. */
   amountPiastres: number;
+  accountId: string;
 }
 
-/** status is REFUNDED, ALREADY_REFUNDED, or NOT_REFUNDABLE. */
+/** status is PENDING, ALREADY_PENDING, REFUNDED, or NOT_REFUNDABLE. */
 export interface RefundChargeResponse {
   status: string;
-  refundReference: string;
+  refundId: string | null;
   amountPiastres: number;
+  failureCode: string;
+  refundedAtCairoDate: string;
+}
+
+export interface ListFailedRefundsRequest {
+  limit?: number;
+}
+
+export interface FailedRefundSummary {
+  refundId: string;
+  bookingReference: string;
+  ticketId: string | null;
+  scope: string;
+  amountPiastres: number;
+  failureCode: string;
+  failureMessage: string;
+  retryable: boolean;
+  attemptNumber: number;
+  createdAt: string;
+}
+
+export interface ListFailedRefundsResponse {
+  refunds: FailedRefundSummary[];
+}
+
+export interface RetryRefundRequest {
+  refundId: string;
+}
+
+export interface RetryRefundResponse {
+  refundId: string;
+  status: string;
+  attemptNumber: number;
 }
 
 export interface CreateSetupIntentRequest {
@@ -120,6 +154,16 @@ export interface PaymentGrpcService {
     metadata?: Metadata,
     options?: Record<string, unknown>,
   ): Observable<RefundChargeResponse>;
+  listFailedRefunds(
+    request: ListFailedRefundsRequest,
+    metadata?: Metadata,
+    options?: Record<string, unknown>,
+  ): Observable<ListFailedRefundsResponse>;
+  retryRefund(
+    request: RetryRefundRequest,
+    metadata?: Metadata,
+    options?: Record<string, unknown>,
+  ): Observable<RetryRefundResponse>;
   createSetupIntent(
     request: CreateSetupIntentRequest,
     metadata?: Metadata,

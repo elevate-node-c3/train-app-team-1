@@ -6,7 +6,7 @@ import type {
 } from '@app/messaging/consumer/event-handler.port.js';
 import { PaymentError } from '../payment-error.js';
 import { PaymentChargeRepository } from '../repositories/payment-charge.repository.js';
-import { PaymentDoubleService } from '../services/payment-double.service.js';
+import { RefundService } from '../services/refund.service.js';
 import { parseTicketCancelledEvent } from './ticket-cancelled.parser.js';
 
 /** Refunds one ticket's booking-decided fare share; never calls booking/inventory. */
@@ -14,7 +14,7 @@ import { parseTicketCancelledEvent } from './ticket-cancelled.parser.js';
 export class TicketCancelledConsumer implements EventHandlerPort {
   constructor(
     private readonly charges: PaymentChargeRepository,
-    private readonly paymentDouble: PaymentDoubleService,
+    private readonly refunds: RefundService,
   ) {}
 
   async handle(
@@ -28,18 +28,11 @@ export class TicketCancelledConsumer implements EventHandlerPort {
     );
     if (!charge) return { status: 'skipped', skipReason: 'unknown_charge' };
 
-    let status: string;
     try {
-      status = (
-        await this.paymentDouble.refund({
-          bookingReference: payload.bookingReference,
-          paymentReference: payload.paymentReference,
-          idempotencyKey: `ticket:${payload.ticketId}:refund`,
-          amountPiastres: payload.refundPiastres,
-        })
-      ).status;
+      const result = await this.refunds.intakeTicketRefund(payload, envelope.correlationId ?? envelope.id);
+      if (result === 'skipped') return { status: 'skipped', skipReason: 'unknown_charge' };
+      return { status: 'handled' };
     } catch (error: unknown) {
-      // The charge can disappear after the lookup; anything else is retried.
       if (
         error instanceof PaymentError &&
         error.code === ErrorCode.RESOURCE_NOT_FOUND
@@ -48,13 +41,5 @@ export class TicketCancelledConsumer implements EventHandlerPort {
       }
       throw error;
     }
-
-    if (status === 'REFUNDED' || status === 'ALREADY_REFUNDED') {
-      return { status: 'handled' };
-    }
-    if (status === 'NOT_REFUNDABLE') {
-      return { status: 'skipped', skipReason: 'not_refundable' };
-    }
-    throw new Error(`Unexpected refund status: ${status}`);
   }
 }

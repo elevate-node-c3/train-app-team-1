@@ -8,6 +8,7 @@ export type Charge = Pick<
   | 'idempotencyKey'
   | 'amountPiastres'
   | 'refundAmountPiastres'
+  | 'refundBlocked'
   | 'currency'
   | 'status'
   | 'stripePaymentMethodId'

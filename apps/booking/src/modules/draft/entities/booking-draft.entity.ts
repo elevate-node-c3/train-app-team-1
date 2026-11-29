@@ -273,6 +273,12 @@ export class BookingDraftEntity {
   @Column({ name: 'refunded_at', type: 'timestamptz', nullable: true })
   refundedAt!: Date | null;
 
+  @Column({ name: 'refunded_at_cairo_date', type: 'date', nullable: true })
+  refundedAtCairoDate!: string | null;
+
+  @Column({ name: 'refund_failure_code', type: 'text', nullable: true })
+  refundFailureCode!: string | null;
+
   @Column({ name: 'saga_step', type: 'varchar', length: 24, nullable: true })
   sagaStep!: string | null;
 

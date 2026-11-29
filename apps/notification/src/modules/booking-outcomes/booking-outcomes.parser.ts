@@ -3,17 +3,34 @@ import {
   BOOKING_REFUNDED_VERSION,
   BOOKING_SEATS_CHANGED_EVENT_TYPE,
   BOOKING_SEATS_CHANGED_VERSION,
+  REFUND_COMPLETED_EVENT_TYPE,
+  REFUND_COMPLETED_VERSION,
   TICKET_CANCELLED_EVENT_TYPE,
   TICKET_CANCELLED_VERSION,
   type BookingRefundedPayloadV1,
   type BookingSeatsChangedPayloadV1,
   type EventEnvelope,
+  type RefundCompletedPayloadV1,
+  type RefundScope,
   type TicketCancelledPayloadV1,
 } from '@app/contracts';
 import { PermanentEventError } from '@app/messaging/event-errors.js';
 
 function invalid(message: string): never {
   throw new PermanentEventError(message, 'invalid-payload');
+}
+
+const CAIRO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function isCairoCivilDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !CAIRO_DATE.test(value)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
 }
 
 export function parseBookingSeatsChangedEvent(
@@ -94,6 +111,60 @@ export function parseBookingRefundedEvent(
     accountId: record.accountId,
     amountPiastres: record.amountPiastres as number,
     reasonKey: 'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
+  };
+}
+
+export function parseRefundCompletedEvent(
+  envelope: EventEnvelope,
+): RefundCompletedPayloadV1 {
+  if (
+    envelope.type !== REFUND_COMPLETED_EVENT_TYPE ||
+    envelope.version !== REFUND_COMPLETED_VERSION ||
+    envelope.producer !== 'payment'
+  )
+    invalid('Invalid payment.refund.completed envelope.');
+
+  const payload = envelope.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+    invalid('Invalid payment.refund.completed payload.');
+  const record = payload as Record<string, unknown>;
+
+  const scope = record.scope;
+  const attemptId = record.attemptId;
+  const ticketId = record.ticketId;
+  if (
+    typeof record.refundId !== 'string' ||
+    record.refundId.length === 0 ||
+    (attemptId !== null &&
+      (typeof attemptId !== 'string' || attemptId.length === 0)) ||
+    !Number.isSafeInteger(record.attemptNumber) ||
+    (record.attemptNumber as number) < 1 ||
+    (scope !== 'ticket' && scope !== 'booking') ||
+    (ticketId !== null &&
+      (typeof ticketId !== 'string' || ticketId.length === 0)) ||
+    (scope === 'ticket' && ticketId === null) ||
+    typeof record.bookingReference !== 'string' ||
+    record.bookingReference.length === 0 ||
+    typeof record.accountId !== 'string' ||
+    record.accountId.length === 0 ||
+    !Number.isSafeInteger(record.amountPiastres) ||
+    (record.amountPiastres as number) <= 0 ||
+    !isCairoCivilDate(record.refundedAtCairoDate) ||
+    typeof record.reconciled !== 'boolean'
+  )
+    invalid('Invalid payment.refund.completed payload.');
+
+  return {
+    refundId: record.refundId,
+    attemptId: attemptId as string | null,
+    attemptNumber: record.attemptNumber as number,
+    scope: scope as RefundScope,
+    ticketId: ticketId as string | null,
+    bookingReference: record.bookingReference,
+    accountId: record.accountId,
+    amountPiastres: record.amountPiastres as number,
+    refundedAtCairoDate: record.refundedAtCairoDate,
+    reconciled: record.reconciled,
   };
 }
 

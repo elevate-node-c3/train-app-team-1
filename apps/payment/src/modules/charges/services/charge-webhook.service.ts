@@ -89,7 +89,7 @@ export class ChargeWebhookService {
       let claimed: StripeEventRecord | undefined;
       try {
         const result = await this.unitOfWork.withTransaction(async (ctx) => {
-          claimed = await this.events.claimPending(ctx);
+          claimed = await this.events.claimPending(ctx, 'charge');
           if (!claimed) return undefined;
           return this.process(claimed, ctx);
         });

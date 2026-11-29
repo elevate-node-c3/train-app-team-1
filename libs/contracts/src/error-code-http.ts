@@ -81,4 +81,8 @@ export const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<ErrorCode, number>> = {
   [ErrorCode.TICKET_ALREADY_CANCELLED]: 409,
   [ErrorCode.CANCELLATION_WINDOW_CLOSED]: 409,
   [ErrorCode.CANCELLATION_OUTCOME_CHANGED]: 409,
+
+  [ErrorCode.REFUND_LIMIT_EXCEEDED]: 409,
+  [ErrorCode.REFUND_NOT_FOUND]: 404,
+  [ErrorCode.REFUND_NOT_RETRYABLE]: 409,
 };

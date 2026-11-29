@@ -18,6 +18,8 @@ export class PaymentChargeEntity {
   @Column({ name: 'refund_amount_piastres', type: 'integer', nullable: true })
   refundAmountPiastres?: number | null;
 
+  @Column({ name: 'refund_blocked', type: 'boolean', default: false })
+  refundBlocked!: boolean;
   @Column({ type: 'varchar', length: 16 })
   currency!: string;
 

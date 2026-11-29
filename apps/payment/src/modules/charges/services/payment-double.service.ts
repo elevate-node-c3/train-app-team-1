@@ -170,19 +170,22 @@ export class PaymentDoubleService {
       throw new PaymentError(ErrorCode.RESOURCE_NOT_FOUND);
     }
 
-    const refundReference = `refund_${charge.id}`;
     if (charge.status === 'refunded') {
       return {
         status: 'ALREADY_REFUNDED',
-        refundReference,
+        refundId: null,
         amountPiastres: charge.refundAmountPiastres ?? charge.amountPiastres,
+        failureCode: '',
+        refundedAtCairoDate: '',
       };
     }
     if (charge.status !== 'succeeded') {
       return {
         status: 'NOT_REFUNDABLE',
-        refundReference: '',
+        refundId: null,
         amountPiastres: 0,
+        failureCode: 'CHARGE_NOT_REFUNDABLE',
+        refundedAtCairoDate: '',
       };
     }
 
@@ -196,22 +199,28 @@ export class PaymentDoubleService {
       if (current?.status === 'refunded') {
         return {
           status: 'ALREADY_REFUNDED',
-          refundReference,
+          refundId: null,
           amountPiastres:
             current.refundAmountPiastres ?? current.amountPiastres,
+          failureCode: '',
+          refundedAtCairoDate: '',
         };
       }
       return {
         status: 'NOT_REFUNDABLE',
-        refundReference: '',
+        refundId: null,
         amountPiastres: 0,
+        failureCode: 'CHARGE_NOT_REFUNDABLE',
+        refundedAtCairoDate: '',
       };
     }
 
     return {
       status: 'REFUNDED',
-      refundReference,
+      refundId: null,
       amountPiastres: request.amountPiastres,
+      failureCode: '',
+      refundedAtCairoDate: '',
     };
   }
 }

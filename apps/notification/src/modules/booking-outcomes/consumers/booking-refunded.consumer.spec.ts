@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { EventEnvelope } from '@app/contracts';
 import { BookingRefundedConsumer } from './booking-refunded.consumer.js';
+import { RefundCompletedConsumer } from './refund-completed.consumer.js';
 import { SeatsChangedConsumer } from './seats-changed.consumer.js';
 import { TicketCancelledConsumer } from './ticket-cancelled.consumer.js';
 import { createBookingOutcomeSubscriptions } from '../booking-outcomes.module.js';
@@ -23,7 +24,9 @@ const EVENT: EventEnvelope = {
 describe('BookingRefundedConsumer', () => {
   it('preserves the recipient, full refund amount and accepted email content', async () => {
     const recipients = {
-      emailFor: vi.fn().mockResolvedValue('traveller@example.com'),
+      recipientFor: vi
+        .fn()
+        .mockResolvedValue({ email: 'traveller@example.com', language: 'en' }),
     };
     const emails = { send: vi.fn().mockResolvedValue(undefined) };
     const consumer = new BookingRefundedConsumer(
@@ -33,7 +36,7 @@ describe('BookingRefundedConsumer', () => {
     await expect(consumer.handle(EVENT)).resolves.toEqual({
       status: 'handled',
     });
-    expect(recipients.emailFor).toHaveBeenCalledWith('account-1');
+    expect(recipients.recipientFor).toHaveBeenCalledWith('account-1');
     expect(emails.send).toHaveBeenCalledWith({
       to: 'traveller@example.com',
       subject: 'Your booking was refunded in full',
@@ -42,12 +45,36 @@ describe('BookingRefundedConsumer', () => {
     });
   });
 
+  it('renders the booking refund in Arabic for an Arabic account', async () => {
+    const recipients = {
+      recipientFor: vi
+        .fn()
+        .mockResolvedValue({ email: 'traveller@example.com', language: 'ar' }),
+    };
+    const emails = { send: vi.fn().mockResolvedValue(undefined) };
+    const consumer = new BookingRefundedConsumer(
+      recipients as never,
+      emails as never,
+    );
+
+    await consumer.handle(EVENT);
+
+    const email = emails.send.mock.calls[0][0];
+    expect(email.to).toBe('traveller@example.com');
+    expect(email.subject).toBe('تم استرداد مبلغ الحجز بالكامل');
+    expect(email.text).toContain('تعذر تأكيد الحجز booking-1.');
+    expect(email.text).toContain('تم استرداد مبلغ 69.55 ج.م بالكامل.');
+    expect(email.html).toContain('dir="rtl"');
+    expect(email.html).toContain('lang="ar"');
+    expect(email.html).toContain('<strong>69.55 ج.م</strong>');
+  });
+
   it('retries recipient recovery instead of permanently skipping the refund', async () => {
     const recipients = {
-      emailFor: vi
+      recipientFor: vi
         .fn()
         .mockRejectedValueOnce(new Error('recipient pending'))
-        .mockResolvedValue('traveller@example.com'),
+        .mockResolvedValue({ email: 'traveller@example.com', language: 'en' }),
     };
     const emails = { send: vi.fn().mockResolvedValue(undefined) };
     const consumer = new BookingRefundedConsumer(
@@ -64,7 +91,9 @@ describe('BookingRefundedConsumer', () => {
 
   it('keeps SMTP failure retryable', async () => {
     const recipients = {
-      emailFor: vi.fn().mockResolvedValue('traveller@example.com'),
+      recipientFor: vi
+        .fn()
+        .mockResolvedValue({ email: 'traveller@example.com', language: 'en' }),
     };
     const emails = {
       send: vi.fn().mockRejectedValue(new Error('SMTP unavailable')),
@@ -76,13 +105,14 @@ describe('BookingRefundedConsumer', () => {
     await expect(consumer.handle(EVENT)).rejects.toThrow('SMTP unavailable');
   });
 
-  it('keeps both outcome subscriptions retrying after an extended outage', () => {
+  it('keeps every outcome subscription retrying after an extended outage', () => {
     const subscriptions = createBookingOutcomeSubscriptions(
       {} as SeatsChangedConsumer,
       {} as BookingRefundedConsumer,
       {} as TicketCancelledConsumer,
+      {} as RefundCompletedConsumer,
     );
-    expect(subscriptions).toHaveLength(3);
+    expect(subscriptions).toHaveLength(4);
     expect(
       subscriptions.every((subscription) => subscription.retryIndefinitely),
     ).toBe(true);
