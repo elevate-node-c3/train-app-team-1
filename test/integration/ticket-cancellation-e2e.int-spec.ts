@@ -8,7 +8,7 @@ import type { EventEnvelope } from '@app/contracts';
 
 import { BookingDraftEntity } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
 import { TicketIssuerService } from '../../apps/booking/src/modules/flow/services/ticket-issuer.service.js';
 import { TicketCancellationRepository } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.repository.js';
 import { TicketCancellationService } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.service.js';

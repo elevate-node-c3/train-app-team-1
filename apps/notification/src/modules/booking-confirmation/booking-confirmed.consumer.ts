@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
 import QRCode from 'qrcode';
 import { maskEmail } from '@app/common/logging/pii-redactor.js';
 import type { EventEnvelope } from '@app/contracts';
@@ -8,6 +8,7 @@ import type {
 } from '@app/messaging/consumer/event-handler.port.js';
 
 import { NotificationRecipientService } from '../booking-outcomes/notification-recipient.service.js';
+import { NotificationInboxRepository } from '../trip-notifications/notification-inbox.repository.js';
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { parseBookingConfirmedEvent } from './booking-confirmed.parser.js';
 import {
@@ -36,6 +37,7 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
   constructor(
     private readonly recipients: NotificationRecipientService,
     private readonly emails: NodemailerEmailSender,
+    @Optional() private readonly inbox?: NotificationInboxRepository,
   ) {}
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
@@ -63,6 +65,14 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
       html: content.html,
       attachments,
     });
+
+    if (this.inbox) {
+      await this.inbox.seedRemindersForBooking(
+        payload.bookingReference,
+        payload.accountId,
+        payload.tickets,
+      );
+    }
 
     this.logger.log(
       `Confirmation email with ${payload.tickets.length} ticket(s) sent to ${maskEmail(recipient.email)} for booking ${payload.bookingReference} (event ${envelope.id})`,

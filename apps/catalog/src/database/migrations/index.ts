@@ -11,6 +11,7 @@ import { AddTimetableVersionConstraints1793300000006 } from './1793300000006-add
 import { CreateOperationsAudit1793300000007 } from './1793300000007-create-operations-audit.js';
 import { CreateOperationsRequest1793300000008 } from './1793300000008-create-operations-request.js';
 import { AddStationAuditTimestamps1794525266218 } from './1794525266218-add-station-audit-timestamps.js';
+import { TripCancellationAndDelays1798000000001 } from './1798000000001-trip-cancellation-and-delays.js';
 
 // Keep migration timestamps unique; TypeORM keys migrations by name.
 export const migrations: (new () => MigrationInterface)[] = [
@@ -25,4 +26,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   CreateOperationsAudit1793300000007,
   CreateOperationsRequest1793300000008,
   AddStationAuditTimestamps1794525266218,
+  TripCancellationAndDelays1798000000001,
 ];

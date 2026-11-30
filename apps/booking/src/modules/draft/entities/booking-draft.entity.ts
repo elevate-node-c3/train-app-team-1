@@ -279,6 +279,9 @@ export class BookingDraftEntity {
   @Column({ name: 'refund_failure_code', type: 'text', nullable: true })
   refundFailureCode!: string | null;
 
+  @Column({ name: 'cancellation_reason_key', type: 'text', nullable: true })
+  cancellationReasonKey!: string | null;
+
   @Column({ name: 'saga_step', type: 'varchar', length: 24, nullable: true })
   sagaStep!: string | null;
 

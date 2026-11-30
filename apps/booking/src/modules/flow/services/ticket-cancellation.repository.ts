@@ -18,6 +18,26 @@ export class TicketCancellationRepository {
     private readonly tickets: Repository<TicketEntity>,
   ) {}
 
+  /** Returns true when ENR has already cancelled `tripId`. */
+  async isTripCancelled(tripId: string): Promise<boolean> {
+    const rows = unwrap(
+      await this.tickets.query(
+        `SELECT 1 FROM cancelled_trip WHERE trip_id = $1 LIMIT 1`,
+        [tripId],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  /** Reads the current status of a ticket when a conditional cancel loses a race. */
+  async findStatusById(ticketId: string): Promise<string | null> {
+    const row = await this.tickets.findOne({
+      where: { id: ticketId },
+      select: { id: true, status: true },
+    });
+    return row?.status ?? null;
+  }
+
   /** A voided or unissued ticket cannot be cancelled or replayed. */
   findOwnedActiveOrCancelled(
     ticketId: string,

@@ -9,8 +9,8 @@ import type {
   EventHandlingResult,
   EventSubscription,
 } from '@app/messaging';
-import { BookingFlowRepository } from './booking-flow.repository.js';
-import { parsePaymentSucceededEvent } from './payment-succeeded.parser.js';
+import { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
+import { parsePaymentSucceededEvent } from '../payment-succeeded.parser.js';
 import { PermanentEventError } from '@app/messaging/event-errors.js';
 
 export const BOOKING_PAYMENT_QUEUES = {

@@ -27,7 +27,7 @@ import {
   buildBookingAwaitingPayment,
   buildBookingExpired,
 } from '../booking-flow-events.factory.js';
-import { BookingFlowRepository } from '../booking-flow.repository.js';
+import { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
 import { toBookingResponse } from '../booking-flow.response.js';
 import { isSameSubmission, validateSubmit } from '../booking-flow.validator.js';
 import { BOOKING_CURRENCY, priceBooking } from '../booking-total.js';
@@ -72,6 +72,7 @@ export class BookingFlowService {
     );
 
     if (!draft) {
+      await this.refuseCancelledLegs(request.legs, correlationId);
       await this.refuseAlreadyBooked(userId, request);
       await this.repository.startFlow({
         id: randomUUID(),
@@ -111,6 +112,16 @@ export class BookingFlowService {
     const draft = await this.ownedDraft(request.bookingReference);
     await this.expireIfDue(draft.id);
     const current = await this.require(draft.id);
+
+    const cancelledTripId = await this.firstCancelledTripId(
+      current.holdIntent?.legs.map((leg) => leg.tripId) ?? [],
+      current.correlationId ?? undefined,
+    );
+    if (cancelledTripId) {
+      await this.repository.failForCancelledTrip(current.id);
+      await this.compensate(current.id);
+      throw this.tripCancelledError(cancelledTripId);
+    }
 
     if (current.flowState === 'awaiting_payment' || this.isTerminal(current)) {
       return this.read(current.id);
@@ -166,6 +177,10 @@ export class BookingFlowService {
     const draft = await this.ownedDraft(request.bookingReference);
     await this.expireIfDue(draft.id);
     return this.read(draft.id);
+  }
+
+  async findChargedWithoutOutcome(thresholdSeconds: number) {
+    return this.repository.findChargedWithoutOutcome(thresholdSeconds);
   }
 
   /** Inventory says a hold is gone; the flows holding it are expired. */
@@ -332,6 +347,9 @@ export class BookingFlowService {
           actionKey: 'ACTION_PICK_ANOTHER_TRAIN',
         },
       ]);
+    }
+    if (refusal?.code === ErrorCode.TRIP_CANCELLED) {
+      return this.tripCancelledError(tripId);
     }
     return error;
   }
@@ -526,6 +544,47 @@ export class BookingFlowService {
         }),
       ),
     );
+  }
+
+  /** Checks local cancelled_trip projections and catalog before accepting a booking or payment. */
+  private async refuseCancelledLegs(
+    legs: readonly SubmitBookingRequest['legs'][number][],
+    correlationId: string,
+  ): Promise<void> {
+    const tripIds = legs.map((leg) => leg.tripId);
+    const cancelledTripId = await this.firstCancelledTripId(tripIds, correlationId);
+    if (!cancelledTripId) return;
+    const index = tripIds.indexOf(cancelledTripId);
+    throw this.tripCancelledError(cancelledTripId, index >= 0 ? index : 0);
+  }
+
+  private async firstCancelledTripId(
+    tripIds: readonly string[],
+    correlationId?: string,
+  ): Promise<string | null> {
+    if (typeof this.repository.findCancelledTripIds === 'function') {
+      const local = await this.repository.findCancelledTripIds(tripIds);
+      if (local.length > 0) return local[0] ?? null;
+    }
+    if (typeof this.clients.isTripCancelled === 'function') {
+      for (const tripId of tripIds) {
+        if (await this.clients.isTripCancelled(tripId, correlationId)) {
+          return tripId;
+        }
+      }
+    }
+    return null;
+  }
+
+  private tripCancelledError(tripId: string, legIndex = 0): BookingFlowError {
+    return new BookingFlowError(ErrorCode.TRIP_CANCELLED, [
+      {
+        field: `legs[${legIndex}].tripId`,
+        rejectedValue: tripId,
+        issueKey: 'ISSUE_TRIP_CANCELLED_BY_ENR',
+        actionKey: 'ACTION_PICK_ANOTHER_TRAIN',
+      },
+    ]);
   }
 
   /** A passenger already travelling on one of these trains is named (BR-57). */

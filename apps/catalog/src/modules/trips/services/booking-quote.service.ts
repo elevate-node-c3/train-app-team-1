@@ -61,7 +61,8 @@ export class BookingQuoteService {
                 tc.name_en AS class_en, tc.name_ar AS class_ar,
                 os.name_en AS origin_en, os.name_ar AS origin_ar,
                 ds.name_en AS destination_en, ds.name_ar AS destination_ar,
-                o.departure_at, d.arrival_at
+                o.departure_at + (o.departure_delay_minutes * interval '1 minute') AS departure_at,
+                d.arrival_at + (d.arrival_delay_minutes * interval '1 minute') AS arrival_at
            FROM dated_trip t
            JOIN train tr ON tr.id = t.train_id
            JOIN train_type tt ON tt.id = tr.train_type_id
@@ -80,7 +81,7 @@ export class BookingQuoteService {
             AND fa.origin_station_id = o.station_id
             AND fa.destination_station_id = d.station_id
             AND fa.effective_from <= $5
-            AND o.departure_at > $5
+            AND (o.departure_at + (o.departure_delay_minutes * interval '1 minute')) > $5
           ORDER BY fa.effective_from DESC
           LIMIT 1`,
         [
@@ -99,6 +100,18 @@ export class BookingQuoteService {
         !departureAt ||
         !isWithinBookingWindow(cairoCivilDateOf(departureAt), now)
       ) {
+        const statusRows = ((await this.dataSource.query(
+          `SELECT status FROM dated_trip WHERE id = $1`,
+          [leg.tripId],
+        )) ?? []) as Array<{ status: string }>;
+        if (statusRows[0]?.status === 'cancelled') {
+          throw new CatalogSearchError(ErrorCode.TRIP_CANCELLED, [
+            {
+              field: `legs[${index}].tripId`,
+              rejectedValue: leg.tripId,
+            },
+          ]);
+        }
         throw new CatalogSearchError(ErrorCode.SALES_CLOSED, [
           {
             field: `legs[${index}].tripId`,

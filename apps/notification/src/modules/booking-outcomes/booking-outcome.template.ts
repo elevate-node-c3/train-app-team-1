@@ -1,10 +1,11 @@
-﻿import { formatTicketDate, formatTicketFare } from '@app/common';
-import type {
-  BookingRefundedPayloadV1,
-  BookingSeatsChangedPayloadV1,
-  RefundCompletedPayloadV1,
-  SupportedLanguage,
-  TicketCancelledPayloadV1,
+import { formatTicketDate, formatTicketFare } from '@app/common';
+import {
+  REASON_TRIP_CANCELLED_BY_ENR,
+  type BookingRefundedPayloadV1,
+  type BookingSeatsChangedPayloadV1,
+  type RefundCompletedPayloadV1,
+  type SupportedLanguage,
+  type TicketCancelledPayloadV1,
 } from '@app/contracts';
 
 export interface EmailContent {
@@ -69,9 +70,28 @@ export function renderBookingRefundedEmail(
   payload: Pick<
     BookingRefundedPayloadV1,
     'bookingReference' | 'amountPiastres'
-  >,
+  > & { reasonKey?: string },
   language: SupportedLanguage,
 ): EmailContent {
+  if (payload.reasonKey === REASON_TRIP_CANCELLED_BY_ENR) {
+    const amount = formatTicketFare(payload.amountPiastres, language);
+    const subject =
+      language === 'ar'
+        ? 'تم إلغاء الرحلة واسترداد مبلغ الحجز بالكامل'
+        : 'Train cancelled — your payment was refunded in full';
+    const intro =
+      language === 'ar'
+        ? `تم إلغاء القطار للحجز ${payload.bookingReference} من قِبل هيئة السكة الحديد، وتمت إعادة المبلغ بالكامل (${amount}، شاملاً رسوم الحجز).`
+        : `The train for booking ${payload.bookingReference} was cancelled by ENR. Your full payment (${amount}, including booking fee) has been refunded.`;
+    const dir = language === 'ar' ? 'rtl' : 'ltr';
+    const align = language === 'ar' ? 'right' : 'left';
+    const html = `
+      <div dir="${dir}" lang="${language}" style="text-align:${align};font-family:Arial,Tahoma,sans-serif">
+        <p>${escapeHtml(intro)}</p>
+      </div>
+    `;
+    return { subject, text: intro, html };
+  }
   const copy = BOOKING_REFUNDED_COPY[language];
   const amount = formatTicketFare(payload.amountPiastres, language);
   const intro = copy.intro(payload.bookingReference);

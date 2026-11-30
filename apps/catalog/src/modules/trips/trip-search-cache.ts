@@ -34,6 +34,8 @@ export interface CachedStaticTrip {
   destinationNameAr: string;
   originDepartureMillis: number;
   destinationArrivalMillis: number;
+  departureDelayMinutes?: number;
+  arrivalDelayMinutes?: number;
   durationMinutes: number;
   intermediateStops: number;
   classCapacity: number;
@@ -114,5 +116,11 @@ export function isCachedStaticTrip(value: unknown): value is CachedStaticTrip {
   }
 
   const fare = candidate.farePiastres;
-  return fare === null || typeof fare === 'number';
+  const depDelay = candidate.departureDelayMinutes;
+  const arrDelay = candidate.arrivalDelayMinutes;
+  return (
+    (fare === null || typeof fare === 'number') &&
+    (depDelay === undefined || typeof depDelay === 'number') &&
+    (arrDelay === undefined || typeof arrDelay === 'number')
+  );
 }

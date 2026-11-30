@@ -44,6 +44,8 @@ describe('station audit timestamps forward migration', () => {
     expect(
       names.filter((name) => name?.startsWith('CreateStationCatalog')),
     ).toEqual(['CreateStationCatalog1793292475941']);
-    expect(names.at(-1)).toBe('AddStationAuditTimestamps1794525266218');
+    expect(names.indexOf('AddStationAuditTimestamps1794525266218')).toBeGreaterThan(
+      names.indexOf('CreateStationCatalog1793292475941'),
+    );
   });
 });

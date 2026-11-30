@@ -348,6 +348,22 @@ export const MESSAGE: Record<string, { ar: string; en: string }> = {
     ar: 'عملية الاسترداد هذه غير قابلة لإعادة المحاولة',
     en: 'This refund is not eligible for retry',
   },
+  [ErrorCode.TRIP_CANCELLED]: {
+    ar: 'تم إلغاء هذه الرحلة من قبل هيئة السكك الحديدية',
+    en: 'This trip was cancelled by ENR',
+  },
+  [ErrorCode.TRIP_ALREADY_CANCELLED]: {
+    ar: 'تم إلغاء هذه الرحلة بالفعل ولا يمكن تعديلها أو تأخيرها',
+    en: 'This trip is already cancelled and cannot be delayed or modified',
+  },
+  [ErrorCode.TRIP_ALREADY_DEPARTED]: {
+    ar: 'لا يمكن إلغاء الرحلة بعد مغادرتها المحطة الأولى',
+    en: 'A trip cannot be cancelled after departing its first stop',
+  },
+  [ErrorCode.TRIP_ALREADY_ARRIVED]: {
+    ar: 'لا يمكن تأخير رحلة وصلت بالفعل إلى محطتها النهائية',
+    en: 'A trip cannot be delayed after arriving at its final stop',
+  },
   REFUND_DELAYED: {
     ar: 'تأخر تنفيذ الاسترداد، وسنحدّثك عند اكتماله',
     en: 'The refund is delayed; we will update you when it completes',

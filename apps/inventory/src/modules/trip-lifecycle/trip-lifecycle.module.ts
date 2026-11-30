@@ -1,5 +1,9 @@
 import { Module } from '@nestjs/common';
 import {
+  TRIP_CANCELLED_EVENT_TYPE,
+  TRIP_CANCELLED_VERSION,
+  TRIP_DELAYED_EVENT_TYPE,
+  TRIP_DELAYED_VERSION,
   TRIP_PUBLISHED_EVENT_TYPE,
   TRIP_PUBLISHED_VERSION,
   TRIP_WITHDRAWN_EVENT_TYPE,
@@ -20,6 +24,8 @@ import { TypeOrmProcessedEventStore } from '@app/messaging/consumer/typeorm-proc
 import { SeatsModule } from '../seats/seats.module.js';
 import { TripLifecycleConsumer } from './trip-lifecycle.consumer.js';
 import {
+  INVENTORY_TRIP_CANCELLED_QUEUE,
+  INVENTORY_TRIP_DELAYED_QUEUE,
   INVENTORY_TRIP_PUBLISHED_QUEUE,
   INVENTORY_TRIP_WITHDRAWN_QUEUE,
   TripLifecycleTopologyService,
@@ -41,6 +47,20 @@ export function createTripLifecycleSubscriptions(
       version: TRIP_WITHDRAWN_VERSION,
       queueName: INVENTORY_TRIP_WITHDRAWN_QUEUE,
       handler,
+    },
+    {
+      eventType: TRIP_CANCELLED_EVENT_TYPE,
+      version: TRIP_CANCELLED_VERSION,
+      queueName: INVENTORY_TRIP_CANCELLED_QUEUE,
+      handler,
+      retryIndefinitely: true,
+    },
+    {
+      eventType: TRIP_DELAYED_EVENT_TYPE,
+      version: TRIP_DELAYED_VERSION,
+      queueName: INVENTORY_TRIP_DELAYED_QUEUE,
+      handler,
+      retryIndefinitely: true,
     },
   ];
 }

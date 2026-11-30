@@ -5,7 +5,7 @@ import type { OutboxPort } from '@app/messaging';
 import type { UnitOfWorkPort } from '@app/common/persistence/unit-of-work.port.js';
 import { BookingDraftEntity } from '../../draft/entities/booking-draft.entity.js';
 import type { BookingDraftService } from '../../draft/booking-draft.service.js';
-import type { BookingFlowRepository } from '../booking-flow.repository.js';
+import type { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
 import type { FlowGrpcClientsService } from './flow-grpc-clients.service.js';
 import { BookingFlowService } from './booking-flow.service.js';
 

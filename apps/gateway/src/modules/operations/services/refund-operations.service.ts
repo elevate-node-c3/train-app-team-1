@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { RefundOperationsGrpcClientService } from './refund-operations.grpc.client.js';
+import { RefundOperationsGrpcClientService } from '../refund-operations.grpc.client.js';
 import type { ListFailedRefundsResponse, RetryRefundResponse } from '@app/contracts';
 
 @Injectable()

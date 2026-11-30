@@ -1,4 +1,5 @@
 import type {
+  CivilDateTime,
   LocalizedName,
   TravelClass,
   TripEndpoint,
@@ -95,6 +96,10 @@ export interface TicketCard {
   refundDate: string;
   refundDelayMessageCode: string;
   allowedActions: TicketActions;
+  boardingDelayMinutes?: number;
+  alightingDelayMinutes?: number;
+  effectiveBoardingAt?: CivilDateTime;
+  effectiveAlightingAt?: CivilDateTime;
 }
 
 export interface TicketPage {
@@ -135,6 +140,10 @@ export interface SharedTicket {
   alighting: TripEndpoint;
   durationMinutes: number;
   expiresAt: string;
+  boardingDelayMinutes?: number;
+  alightingDelayMinutes?: number;
+  effectiveBoardingAt?: CivilDateTime;
+  effectiveAlightingAt?: CivilDateTime;
 }
 
 export type TicketVerificationResult =

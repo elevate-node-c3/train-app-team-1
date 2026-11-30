@@ -7,6 +7,10 @@ import { ErrorCode } from '@app/contracts';
 import { PaymentError } from '../../charges/payment-error.js';
 import type { PaymentIntentSnapshot } from '../../charges/types/payment-intent.types.js';
 import {
+  StripeRateLimitedError,
+  StripeRateLimiter,
+} from '../stripe-rate-limiter.js';
+import {
   stripeSettingsFromEnv,
   type StripeSettings,
 } from '../../../config/stripe.settings.js';
@@ -77,11 +81,39 @@ function definitiveRefundRejection(
   );
 }
 
+function rateLimitFromError(error: unknown): StripeRateLimitedError | null {
+  if (!error || typeof error !== 'object') return null;
+  const candidate = error as {
+    statusCode?: unknown;
+    code?: unknown;
+    type?: unknown;
+    headers?: Record<string, unknown>;
+  };
+  if (
+    Number(candidate.statusCode) === 429 ||
+    candidate.code === 'rate_limit' ||
+    candidate.type === 'StripeRateLimitError'
+  ) {
+    const retryHeader = candidate.headers?.['retry-after'];
+    const retrySeconds =
+      typeof retryHeader === 'string' || typeof retryHeader === 'number'
+        ? Number(retryHeader)
+        : Number.NaN;
+    const retryAfterMs =
+      Number.isFinite(retrySeconds) && retrySeconds > 0
+        ? Math.ceil(retrySeconds * 1000)
+        : 1_000;
+    return new StripeRateLimitedError(retryAfterMs);
+  }
+  return null;
+}
+
 @Injectable()
 export class StripeService {
   private readonly logger = new Logger(StripeService.name);
   private stripe?: Stripe;
   private readonly settings: StripeSettings;
+  private readonly refundRateLimiter: StripeRateLimiter;
 
   private circuitState = CircuitState.CLOSED;
   private failureCount = 0;
@@ -89,6 +121,10 @@ export class StripeService {
 
   constructor(private readonly dataSource: DataSource) {
     this.settings = stripeSettingsFromEnv();
+    this.refundRateLimiter = new StripeRateLimiter(
+      this.settings.refundRps,
+      this.settings.refundConcurrency,
+    );
   }
 
   private get stripeClient(): Stripe {
@@ -131,6 +167,9 @@ export class StripeService {
     } catch (error: unknown) {
       if (timeoutId) clearTimeout(timeoutId);
       if (error instanceof StripeRefundRejectedError) throw error;
+      if (error instanceof StripeRateLimitedError) throw error;
+      const rateLimited = rateLimitFromError(error);
+      if (rateLimited) throw rateLimited;
       this.onFailure();
       this.logger.error('Stripe call failed');
       throw new PaymentError(ErrorCode.DEPENDENCY_UNAVAILABLE, 30);
@@ -385,29 +424,36 @@ export class StripeService {
       scope: string;
       ticket_id: string | null;
     };
-  }): Promise<{ stripeRefundId: string; status: Stripe.Refund.Status }> {
-    const refund = await this.executeWithBreaker(async () => {
-      try {
-        return await this.stripeClient.refunds.create(
-          {
-            payment_intent: input.paymentIntentId,
-            amount: input.amountPiastres,
-            metadata: {
-              refund_id: input.metadata.refund_id,
-              attempt_id: input.metadata.attempt_id,
-              booking_reference: input.metadata.booking_reference,
-              scope: input.metadata.scope,
-              ticket_id: input.metadata.ticket_id ?? '',
+  }): Promise<{ stripeRefundId: string; status: string }> {
+    const release = await this.refundRateLimiter.acquire();
+    try {
+      const refund = await this.executeWithBreaker(async () => {
+        try {
+          return await this.stripeClient.refunds.create(
+            {
+              payment_intent: input.paymentIntentId,
+              amount: input.amountPiastres,
+              metadata: {
+                refund_id: input.metadata.refund_id,
+                attempt_id: input.metadata.attempt_id,
+                booking_reference: input.metadata.booking_reference,
+                scope: input.metadata.scope,
+                ticket_id: input.metadata.ticket_id ?? '',
+              },
             },
-          },
-          { idempotencyKey: input.idempotencyKey },
-        );
-      } catch (error: unknown) {
-        const rejected = definitiveRefundRejection(error);
-        if (rejected) throw rejected;
-        throw error;
-      }
-    });
-    return { stripeRefundId: refund.id, status: refund.status };
+            { idempotencyKey: input.idempotencyKey },
+          );
+        } catch (error: unknown) {
+          const rateLimited = rateLimitFromError(error);
+          if (rateLimited) throw rateLimited;
+          const rejected = definitiveRefundRejection(error);
+          if (rejected) throw rejected;
+          throw error;
+        }
+      });
+      return { stripeRefundId: refund.id, status: refund.status ?? 'pending' };
+    } finally {
+      release();
+    }
   }
 }

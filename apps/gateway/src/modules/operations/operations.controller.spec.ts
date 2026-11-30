@@ -15,13 +15,13 @@ import { OperationsModule } from './operations.module.js';
 import {
   OperationsService,
   type PublishTimetableResult,
-} from './operations.service.js';
+} from './services/operations.service.js';
 import {
   OPERATIONS_GRPC_CLIENT,
   type OperationsGrpcClient,
   type PublishTimetableGrpcRequest,
   type PublishTimetableGrpcResponse,
-} from './operations.types.js';
+} from './types/operations.types.js';
 
 const CAIRO = '11111111-1111-4111-8111-111111111111';
 const ALEX = '22222222-2222-4222-8222-222222222222';

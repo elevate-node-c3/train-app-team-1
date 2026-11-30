@@ -1,7 +1,11 @@
 import { Column, Entity, Index, PrimaryColumn } from 'typeorm';
 
-/** Only timetable publication and fare changes are audited so far. */
-export type OperationsAction = 'timetable.published' | 'fare.changed';
+/** Audited operator actions (BR-52). */
+export type OperationsAction =
+  | 'timetable.published'
+  | 'fare.changed'
+  | 'trip.cancelled'
+  | 'trip.delayed';
 
 /**
  * Retain actions permanently; append in the caller's transaction. The database

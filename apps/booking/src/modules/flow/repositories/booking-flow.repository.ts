@@ -15,9 +15,9 @@ import {
   type BookingFlowState,
   type BookingHoldIntent,
   type SettledSeat,
-} from '../draft/entities/booking-draft.entity.js';
-import { TicketEntity } from './entities/ticket.entity.js';
-import type { BookingPrice } from './booking-total.js';
+} from '../../draft/entities/booking-draft.entity.js';
+import { TicketEntity } from '../entities/ticket.entity.js';
+import type { BookingPrice } from '../booking-total.js';
 
 /** A flow the resume worker has leased, with the step it stopped on. */
 export type LeasedFlow = {
@@ -268,6 +268,134 @@ export class BookingFlowRepository {
     return null;
   }
 
+  async findCancelledTripIds(tripIds: readonly string[]): Promise<string[]> {
+    const unique = [...new Set(tripIds.filter(Boolean))];
+    if (unique.length === 0) return [];
+    const rows = unwrapQueryResult<{ trip_id: string }>(
+      await this.drafts.manager.query(
+        `SELECT trip_id FROM cancelled_trip WHERE trip_id = ANY($1::uuid[])`,
+        [unique],
+      ),
+    );
+    return rows.map((row) => row.trip_id);
+  }
+
+  /** Marks an uncharged pre-payment booking failed because ENR cancelled a leg. */
+  async failForCancelledTrip(id: string): Promise<boolean> {
+    return this.transition(
+      id,
+      [
+        'quote_pending',
+        'price_locked',
+        'hold_pending',
+        'seats_held',
+        'payment_starting',
+        'awaiting_payment',
+      ],
+      {
+        flowState: 'failed',
+        status: 'CANCELLED',
+        compensationStatus: 'pending',
+        compensationNextAttemptAt: new Date(),
+        resumeNextAttemptAt: null,
+        paymentClientSecret: null,
+        cancellationReasonKey: 'REASON_TRIP_CANCELLED_BY_ENR',
+      },
+      'payment_succeeded_at IS NULL',
+    );
+  }
+
+  /** Transitions a confirming booking straight to full refund after ENR cancels a leg. */
+  async abortConfirmationForCancelledTrip(
+    ctx: TransactionContext,
+    id: string,
+  ): Promise<boolean> {
+    const rows = unwrapQueryResult<{ id: string }>(
+      await entityManagerOf(ctx).query(
+        `UPDATE booking_draft
+            SET flow_state = 'refunding',
+                saga_step = 'refunding',
+                settlement_outcome = 'no_seats',
+                cancellation_reason_key = 'REASON_TRIP_CANCELLED_BY_ENR',
+                saga_attempts = 0,
+                resume_next_attempt_at = now(),
+                updated_at = now()
+          WHERE id = $1
+            AND flow_state = 'confirming'
+            AND tickets_issued_at IS NULL
+         RETURNING id`,
+        [id],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  /**
+   * Transitions in-flight drafts referencing `tripId` when ENR cancels the trip:
+   * - pre-payment drafts become `failed` with pending hold/intent compensation
+   * - confirming drafts without issued tickets become `refunding` (full refund)
+   */
+  async abortDraftsForCancelledTrip(
+    ctx: TransactionContext,
+    tripId: string,
+  ): Promise<{ failedPrePaymentIds: string[]; refundedConfirmingIds: string[] }> {
+    const manager = entityManagerOf(ctx);
+    const legMatch = `EXISTS (
+      SELECT 1
+        FROM jsonb_array_elements(COALESCE(hold_intent->'legs', '[]'::jsonb)) AS leg
+       WHERE (leg->>'tripId')::uuid = $1
+    )`;
+
+    const failedRows = unwrapQueryResult<{ id: string }>(
+      await manager.query(
+        `UPDATE booking_draft
+            SET flow_state = 'failed',
+                status = 'CANCELLED',
+                compensation_status = 'pending',
+                compensation_next_attempt_at = now(),
+                resume_next_attempt_at = NULL,
+                payment_client_secret = NULL,
+                cancellation_reason_key = 'REASON_TRIP_CANCELLED_BY_ENR',
+                updated_at = now()
+          WHERE ${legMatch}
+            AND flow_state IN (
+              'quote_pending',
+              'price_locked',
+              'hold_pending',
+              'seats_held',
+              'payment_starting',
+              'awaiting_payment'
+            )
+            AND payment_succeeded_at IS NULL
+         RETURNING id`,
+        [tripId],
+      ),
+    );
+
+    const refundedRows = unwrapQueryResult<{ id: string }>(
+      await manager.query(
+        `UPDATE booking_draft
+            SET flow_state = 'refunding',
+                saga_step = 'refunding',
+                settlement_outcome = 'no_seats',
+                cancellation_reason_key = 'REASON_TRIP_CANCELLED_BY_ENR',
+                saga_attempts = 0,
+                resume_next_attempt_at = now(),
+                updated_at = now()
+          WHERE ${legMatch}
+            AND flow_state = 'confirming'
+            AND tickets_issued_at IS NULL
+         RETURNING id`,
+        [tripId],
+      ),
+    );
+
+    return {
+      failedPrePaymentIds: failedRows.map((row) => row.id),
+      refundedConfirmingIds: refundedRows.map((row) => row.id),
+    };
+  }
+
   /**
    * One guarded UPDATE both starts the saga and stands its own compensation
    * down: a late-expiring hold the worker was about to release must not be
@@ -281,12 +409,20 @@ export class BookingFlowRepository {
     currency: string;
   }): Promise<boolean> {
     if (input.currency !== 'EGP') return false;
+    const tripCancelledPredicate = `EXISTS (
+      SELECT 1 FROM cancelled_trip ct
+      WHERE EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(COALESCE(booking_draft.hold_intent->'legs', '[]'::jsonb)) AS leg
+         WHERE (leg->>'tripId')::uuid = ct.trip_id
+      )
+    )`;
     const result = await this.drafts
       .createQueryBuilder()
       .update(BookingDraftEntity)
       .set({
         flowState: () =>
-          "CASE WHEN flow_state = 'abandoned' THEN 'refunding' ELSE 'confirming' END",
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'refunding' ELSE 'confirming' END`,
         paymentSucceededAt: () => 'now()',
         paymentEventId: input.paymentEventId,
         paymentReference: input.paymentReference,
@@ -295,9 +431,11 @@ export class BookingFlowRepository {
         // A late settlement can reacquire seats; the saga must verify its own cleanup.
         holdReleased: false,
         sagaStep: () =>
-          "CASE WHEN flow_state = 'abandoned' THEN 'refunding' ELSE 'payment_recorded' END",
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'refunding' ELSE 'payment_recorded' END`,
         settlementOutcome: () =>
-          "CASE WHEN flow_state = 'abandoned' THEN 'no_seats' ELSE NULL END",
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'no_seats' ELSE NULL END`,
+        cancellationReasonKey: () =>
+          `CASE WHEN ${tripCancelledPredicate} THEN 'REASON_TRIP_CANCELLED_BY_ENR' ELSE cancellation_reason_key END`,
         sagaAttempts: 0,
         resumeNextAttemptAt: () => 'now()',
         compensationStatus: 'none',

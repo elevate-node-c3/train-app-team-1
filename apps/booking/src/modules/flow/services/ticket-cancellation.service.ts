@@ -11,8 +11,9 @@ import {
 } from '@app/contracts';
 
 import { BookingFlowError, BookingFlowFault } from '../booking-flow-error.js';
-import { BookingFlowRepository } from '../booking-flow.repository.js';
+import { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
 import { buildTicketCancelled } from '../cancellation-events.factory.js';
+import { FlowGrpcClientsService } from './flow-grpc-clients.service.js';
 import { quoteCancellation } from './ticket-cancellation-policy.js';
 import { TicketCancellationRepository } from './ticket-cancellation.repository.js';
 
@@ -28,6 +29,7 @@ export class TicketCancellationService {
     @Inject(UNIT_OF_WORK) private readonly unitOfWork: UnitOfWorkPort,
     @Inject(OUTBOX) private readonly outbox: OutboxPort,
     @Optional() private readonly now: () => Date = () => new Date(),
+    @Optional() private readonly clients?: FlowGrpcClientsService,
   ) {}
 
   async preview(
@@ -39,6 +41,12 @@ export class TicketCancellationService {
       callerId,
     );
     if (!ticket) throw new BookingFlowError(ErrorCode.RESOURCE_NOT_FOUND);
+    if (
+      typeof this.repository.isTripCancelled === 'function' &&
+      (await this.repository.isTripCancelled(ticket.tripId))
+    ) {
+      throw new BookingFlowError(ErrorCode.TRIP_CANCELLED);
+    }
     if (ticket.status !== 'active') {
       throw new BookingFlowError(ErrorCode.TICKET_ALREADY_CANCELLED);
     }
@@ -47,7 +55,7 @@ export class TicketCancellationService {
       departsAt: ticket.departsAt,
       now: this.now(),
       farePiastres: ticket.snapshot.farePiastres,
-      delayMinutes: 0,
+      delayMinutes: ticket.boardingDelayMinutes ?? 0,
       tripCancelled: false,
     });
     if (!quote.allowed) {
@@ -94,11 +102,19 @@ export class TicketCancellationService {
         throw new BookingFlowError(ErrorCode.TICKET_ALREADY_CANCELLED);
       }
 
+      if (
+        (typeof this.repository.isTripCancelled === 'function' &&
+          (await this.repository.isTripCancelled(ticket.tripId))) ||
+        (await this.clients?.isTripCancelled(ticket.tripId, correlationId))
+      ) {
+        throw new BookingFlowError(ErrorCode.TRIP_CANCELLED);
+      }
+
       const quote = quoteCancellation({
         departsAt: ticket.departsAt,
         now: this.now(),
         farePiastres: ticket.snapshot.farePiastres,
-        delayMinutes: 0,
+        delayMinutes: ticket.boardingDelayMinutes ?? 0,
         tripCancelled: false,
       });
       if (!quote.allowed) {
@@ -128,6 +144,12 @@ export class TicketCancellationService {
               prior.status === 'cancelled' ? 'CANCELLED' : 'ALREADY_CANCELLED',
             refundPiastres: prior.refundPiastres ?? 0,
           };
+        }
+        if (
+          typeof this.repository.findStatusById === 'function' &&
+          (await this.repository.findStatusById(request.ticketId)) === 'voided'
+        ) {
+          throw new BookingFlowError(ErrorCode.TRIP_CANCELLED);
         }
         throw new BookingFlowError(ErrorCode.TICKET_ALREADY_CANCELLED);
       }

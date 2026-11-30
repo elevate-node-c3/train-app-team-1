@@ -4,6 +4,8 @@ import type { EntityManager } from 'typeorm';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 
+import { BookingFlowFault } from '../booking-flow-error.js';
+import { allocateFeeSharesPiastres } from '../booking-total.js';
 import type { BookingDraftEntity } from '../../draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../entities/ticket.entity.js';
 import { TicketSignerService } from '../../tickets/services/ticket-signer.service.js';
@@ -12,6 +14,13 @@ import {
   qrClaimsOf,
   ticketSnapshotOf,
 } from '../../tickets/ticket-snapshot.js';
+
+export class TripCancelledMidConfirmationError extends Error {
+  constructor(readonly tripIds: readonly string[]) {
+    super(`Trip cancelled before ticket issuance: ${tripIds.join(', ')}`);
+    this.name = 'TripCancelledMidConfirmationError';
+  }
+}
 
 /**
  * One ticket per passenger per leg, in the caller's transaction. The unique
@@ -32,61 +41,99 @@ export class TicketIssuerService {
     const manager = entityManagerOf(ctx);
     const passengers = draft.passengerSnapshot ?? [];
     const settledSeats = draft.settledSeats ?? [];
-    const bookingCode = await this.bookingCodeOf(manager, draft.id);
-
-    for (const passenger of passengers) {
-      const seats = settledSeats.filter(
-        (seat) => seat.passengerRef === passenger.passengerRef,
-      );
-      for (const seat of seats) {
-        // A per-call counter starting at 1 would collide on the
-        // globally-unique ticket_number the moment a second booking
-        // confirms; the sequence is unique across every booking ever issued.
-        const [{ n }]: { n: string }[] = await manager.query(
-          `SELECT nextval('ticket_number_seq')::text AS n`,
-        );
-        const ticket = new TicketEntity();
-        ticket.id = randomUUID();
-        ticket.bookingReference = draft.id;
-        ticket.passengerRef = seat.passengerRef;
-        ticket.tripId = seat.tripId;
-        ticket.ticketNumber = `TKT-${n}`;
-        ticket.coachNumber = seat.coachNumber;
-        ticket.seatNumber = seat.seatNumber;
-
-        const snapshot = ticketSnapshotOf(draft, seat, bookingCode);
-        const qr = await this.signer.signQr(
-          qrClaimsOf(
-            ticket.ticketNumber,
-            snapshot,
-            seat.coachNumber,
-            seat.seatNumber,
-          ),
-        );
-
+    const tripIds = [...new Set(settledSeats.map((seat) => seat.tripId))];
+    if (tripIds.length > 0) {
+      const cancelledRows = unwrap<{ trip_id: string }>(
         await manager.query(
-          `INSERT INTO ticket
-             (id, booking_reference, passenger_ref, trip_id, ticket_number,
-              coach_number, seat_number, owner_id, snapshot, departs_at,
-              arrives_at, qr_payload)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-           ON CONFLICT (booking_reference, passenger_ref, trip_id) DO NOTHING`,
-          [
-            ticket.id,
-            ticket.bookingReference,
-            ticket.passengerRef,
-            ticket.tripId,
-            ticket.ticketNumber,
-            ticket.coachNumber,
-            ticket.seatNumber,
-            draft.userId,
-            JSON.stringify(snapshot),
-            snapshot.boarding.at.iso,
-            snapshot.alighting.at.iso,
-            qr,
-          ],
+          `SELECT trip_id FROM cancelled_trip WHERE trip_id = ANY($1::uuid[]) FOR SHARE`,
+          [tripIds],
+        ),
+      );
+      if (cancelledRows.length > 0) {
+        throw new TripCancelledMidConfirmationError(
+          cancelledRows.map((row) => row.trip_id),
         );
       }
+    }
+
+    const bookingCode = await this.bookingCodeOf(manager, draft.id);
+    const planned = passengers.flatMap((passenger) =>
+      settledSeats
+        .filter((seat) => seat.passengerRef === passenger.passengerRef)
+        .map((seat) => {
+          const leg = draft.quotedLegs?.find(
+            (quoted) => quoted.tripId === seat.tripId,
+          );
+          if (!leg) {
+            throw new BookingFlowFault(
+              'A settled seat has no quoted leg to compute fee share',
+            );
+          }
+          return {
+            passenger,
+            seat,
+            farePiastres: leg.fare.amountMinor,
+          };
+        }),
+    );
+
+    const feeShares = allocateFeeSharesPiastres(
+      planned.map((entry) => entry.farePiastres),
+      draft.bookingFeePiastres ?? 0,
+    );
+
+    for (let index = 0; index < planned.length; index += 1) {
+      const { seat } = planned[index];
+      const feeSharePiastres = feeShares[index] ?? 0;
+      // A per-call counter starting at 1 would collide on the
+      // globally-unique ticket_number the moment a second booking
+      // confirms; the sequence is unique across every booking ever issued.
+      const [{ n }]: { n: string }[] = await manager.query(
+        `SELECT nextval('ticket_number_seq')::text AS n`,
+      );
+      const ticket = new TicketEntity();
+      ticket.id = randomUUID();
+      ticket.bookingReference = draft.id;
+      ticket.passengerRef = seat.passengerRef;
+      ticket.tripId = seat.tripId;
+      ticket.ticketNumber = `TKT-${n}`;
+      ticket.coachNumber = seat.coachNumber;
+      ticket.seatNumber = seat.seatNumber;
+      ticket.feeSharePiastres = feeSharePiastres;
+
+      const snapshot = ticketSnapshotOf(draft, seat, bookingCode);
+      const qr = await this.signer.signQr(
+        qrClaimsOf(
+          ticket.ticketNumber,
+          snapshot,
+          seat.coachNumber,
+          seat.seatNumber,
+        ),
+      );
+
+      await manager.query(
+        `INSERT INTO ticket
+           (id, booking_reference, passenger_ref, trip_id, ticket_number,
+            coach_number, seat_number, owner_id, snapshot, departs_at,
+            arrives_at, qr_payload, fee_share_piastres)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+         ON CONFLICT (booking_reference, passenger_ref, trip_id) DO NOTHING`,
+        [
+          ticket.id,
+          ticket.bookingReference,
+          ticket.passengerRef,
+          ticket.tripId,
+          ticket.ticketNumber,
+          ticket.coachNumber,
+          ticket.seatNumber,
+          draft.userId,
+          JSON.stringify(snapshot),
+          snapshot.boarding.at.iso,
+          snapshot.alighting.at.iso,
+          qr,
+          feeSharePiastres,
+        ],
+      );
     }
 
     return manager.getRepository(TicketEntity).find({

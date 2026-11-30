@@ -7,6 +7,9 @@ import {
   type HoldLifecyclePayloadV1,
   type SeatAvailabilityChangedPayloadV1,
   type TimetablePublishedPayloadV1,
+  type TripCancelledPayloadV1,
+  type TripDelayedPayloadV1,
+  type TripSeatsClosedPayloadV1,
 } from '@app/contracts';
 import type {
   EventHandlerPort,
@@ -143,9 +146,78 @@ export class CacheInvalidationConsumer implements EventHandlerPort {
         return { status: 'handled' };
       }
 
+      case EVENT_TYPES.tripCancelled: {
+        const payload = envelope.payload as TripCancelledPayloadV1;
+        await this.invalidateTripPairsStrict(
+          payload.tripId,
+          payload.orderedPairs ?? [],
+        );
+        await this.bumpAvailabilityVersionStrict(payload.tripId);
+        this.logger.log(
+          `Invalidated search, stops, and availability caches for cancelled trip ${payload.tripId}`,
+        );
+        return { status: 'handled' };
+      }
+
+      case EVENT_TYPES.tripDelayed: {
+        const payload = envelope.payload as TripDelayedPayloadV1;
+        await this.invalidateTripPairsStrict(
+          payload.tripId,
+          payload.orderedPairs ?? [],
+        );
+        this.logger.log(
+          `Invalidated search and stops caches for delayed trip ${payload.tripId} (seq ${payload.delaySequence})`,
+        );
+        return { status: 'handled' };
+      }
+
+      case EVENT_TYPES.tripSeatsClosed: {
+        const payload = envelope.payload as TripSeatsClosedPayloadV1;
+        await this.bumpAvailabilityVersionStrict(payload.tripId);
+        this.logger.log(
+          `Advanced seat availability generation for closed trip ${payload.tripId}`,
+        );
+        return { status: 'handled' };
+      }
+
       default:
         this.logger.warn(`Unrecognized invalidation event: ${envelope.type}`);
         return { status: 'skipped', skipReason: 'unrecognized_event_type' };
+    }
+  }
+
+  private async invalidateTripPairsStrict(
+    tripId: string,
+    pairs: ReadonlyArray<{
+      originStationId: string;
+      destinationStationId: string;
+    }>,
+  ): Promise<void> {
+    if (!this.cache) {
+      throw new Error('Catalog cache service is unavailable');
+    }
+    for (const pair of pairs) {
+      await this.routeVersion.incrementRouteVersionStrict(
+        pair.originStationId,
+        pair.destinationStationId,
+      );
+      await this.tripStops.invalidate(
+        tripId,
+        pair.originStationId,
+        pair.destinationStationId,
+      );
+    }
+  }
+
+  private async bumpAvailabilityVersionStrict(tripId: string): Promise<void> {
+    if (!this.cache) {
+      throw new Error('Seat availability cache is unavailable');
+    }
+    const key = availabilityVersionCacheKey(tripId);
+    let version = await this.cache.increment(key);
+    if (version === 1) version = await this.cache.increment(key);
+    if (version === null) {
+      throw new Error(`Seat availability invalidation failed for ${tripId}`);
     }
   }
 }

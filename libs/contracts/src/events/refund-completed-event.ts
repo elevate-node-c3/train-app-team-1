@@ -7,6 +7,11 @@ export const REFUND_COMPLETED_VERSION = 1;
 
 export type RefundScope = 'ticket' | 'booking';
 
+export type RefundSource =
+  | 'traveller_cancellation'
+  | 'trip_cancellation'
+  | 'late_payment';
+
 export interface RefundCompletedPayloadV1 {
   refundId: string;
   attemptId: string | null;
@@ -18,6 +23,7 @@ export interface RefundCompletedPayloadV1 {
   amountPiastres: number;
   refundedAtCairoDate: string;
   reconciled: boolean;
+  source?: RefundSource;
 }
 
 export const REFUND_COMPLETED_PAYLOAD_KEYS = [

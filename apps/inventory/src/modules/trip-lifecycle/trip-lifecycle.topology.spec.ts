@@ -93,6 +93,8 @@ describe('TripLifecycleTopologyService', () => {
     expect([...TRIP_LIFECYCLE_EVENT_TYPES]).toEqual([
       'catalog.trip.published',
       'catalog.trip.withdrawn',
+      'catalog.trip.cancelled',
+      'catalog.trip.delayed',
     ]);
   });
 
@@ -107,6 +109,8 @@ describe('TripLifecycleTopologyService', () => {
     expect(declaredQueues).toEqual([
       'inventory.trip-lifecycle.trip-published',
       'inventory.trip-lifecycle.trip-withdrawn',
+      'inventory.trip-lifecycle.trip-cancelled',
+      'inventory.trip-lifecycle.trip-delayed',
     ]);
   });
 

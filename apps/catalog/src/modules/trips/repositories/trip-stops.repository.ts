@@ -13,6 +13,8 @@ interface RawStopRow {
   station_name_ar: string;
   arrival_at: Date | null;
   departure_at: Date | null;
+  arrival_delay_minutes: number;
+  departure_delay_minutes: number;
 }
 
 /**
@@ -44,6 +46,8 @@ export class TripStopsRepository {
       .addSelect('st.name_ar', 'station_name_ar')
       .addSelect('s.arrival_at', 'arrival_at')
       .addSelect('s.departure_at', 'departure_at')
+      .addSelect('s.arrival_delay_minutes', 'arrival_delay_minutes')
+      .addSelect('s.departure_delay_minutes', 'departure_delay_minutes')
       .where('s.trip = :tripId')
       // Use the same earliest boarding position as findCandidates.
       .andWhere(
@@ -84,12 +88,22 @@ export class TripStopsRepository {
       })
       .getRawMany<RawStopRow>();
 
-    return raw.map((row) => ({
-      stationId: row.station_id,
-      stationNameEn: row.station_name_en,
-      stationNameAr: row.station_name_ar,
-      arrivalAt: row.arrival_at,
-      departureAt: row.departure_at,
-    }));
+    return raw.map((row) => {
+      const arrivalDelayMinutes = Number(row.arrival_delay_minutes ?? 0);
+      const departureDelayMinutes = Number(row.departure_delay_minutes ?? 0);
+      return {
+        stationId: row.station_id,
+        stationNameEn: row.station_name_en,
+        stationNameAr: row.station_name_ar,
+        arrivalAt: row.arrival_at
+          ? new Date(row.arrival_at.getTime() + arrivalDelayMinutes * 60_000)
+          : null,
+        departureAt: row.departure_at
+          ? new Date(row.departure_at.getTime() + departureDelayMinutes * 60_000)
+          : null,
+        arrivalDelayMinutes,
+        departureDelayMinutes,
+      };
+    });
   }
 }

@@ -49,3 +49,49 @@ export function priceBooking(
   }
   return { fareTotalPiastres, bookingFeePiastres: fee, totalPiastres };
 }
+
+/**
+ * Deterministic Hamilton (largest-remainder) apportionment of the whole
+ * booking fee across every ticket in the booking, in integer piastres.
+ *
+ * Sum of shares always equals `totalFeePiastres`; ties go to earliest index.
+ * Shares are fixed at issuance so partial cancellations never shift remaining
+ * tickets' shares.
+ */
+export function allocateFeeSharesPiastres(
+  ticketFaresPiastres: readonly number[],
+  totalFeePiastres: number,
+): number[] {
+  if (ticketFaresPiastres.length === 0) return [];
+  if (!Number.isSafeInteger(totalFeePiastres) || totalFeePiastres < 0) {
+    throw new Error('Booking fee must be a non-negative integer');
+  }
+  const fareTotal = ticketFaresPiastres.reduce((sum, fare) => {
+    if (!Number.isSafeInteger(fare) || fare < 0) {
+      throw new Error('Ticket fare must be a non-negative integer');
+    }
+    return sum + fare;
+  }, 0);
+
+  if (fareTotal === 0) {
+    return ticketFaresPiastres.map(() => 0);
+  }
+
+  const bases = ticketFaresPiastres.map((fare) =>
+    Math.floor((totalFeePiastres * fare) / fareTotal),
+  );
+  const remainders = ticketFaresPiastres.map((fare, index) => ({
+    index,
+    remainder: (totalFeePiastres * fare) % fareTotal,
+  }));
+
+  const allocated = bases.reduce((sum, share) => sum + share, 0);
+  let leftover = totalFeePiastres - allocated;
+
+  remainders.sort((a, b) => b.remainder - a.remainder || a.index - b.index);
+  const shares = [...bases];
+  for (let i = 0; i < leftover; i += 1) {
+    shares[remainders[i].index] += 1;
+  }
+  return shares;
+}

@@ -27,11 +27,14 @@ describe('catalog invalidation subscriptions', () => {
       'catalog.fare.changed',
       'catalog.station.changed',
       'catalog.timetable.published',
+      'catalog.trip.cancelled',
+      'catalog.trip.delayed',
       'inventory.hold.expired',
       'inventory.hold.extended',
       'inventory.hold.held',
       'inventory.hold.released',
       'inventory.seat.availability-changed',
+      'inventory.trip.seats-closed',
     ]);
   });
 

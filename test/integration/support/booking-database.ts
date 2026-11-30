@@ -17,6 +17,10 @@ export const BOOKING_DATABASE_URL =
 
 /** Every booking table, children before parents, for truncation. */
 export const BOOKING_TABLES = [
+  'trip_cancellation_notified_booking',
+  'trip_cancellation_run',
+  'cancelled_trip',
+  'trip_delay_applied',
   'ticket',
   'booking_compensation_dead_letter',
   'booking_draft',

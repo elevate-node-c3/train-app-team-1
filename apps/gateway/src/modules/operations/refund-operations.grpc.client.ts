@@ -12,7 +12,7 @@ import {
 import {
   PAYMENT_OPERATIONS_GRPC_CLIENT,
   type PaymentOperationsGrpcClient,
-} from './refund-operations.types.js';
+} from './types/refund-operations.types.js';
 
 export const REFUND_OPERATIONS_CALL_TIMEOUT_MS = 5000;
 const TIMEOUT_GRACE_MS = 250;

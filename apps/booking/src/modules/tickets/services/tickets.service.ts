@@ -29,6 +29,7 @@ import {
 import { renderTicketPdf } from '../ticket-pdf.js';
 import {
   allowedActionsOf,
+  effectiveArrivesAt,
   isUpcoming,
   toSharedTicket,
   toTicketCard,
@@ -83,9 +84,10 @@ export class TicketsService {
 
   async shareLink(request: TicketRequest): Promise<TicketShareLink> {
     const ticket = await this.permitted(request.ticketId, 'share');
+    const expiresAt = effectiveArrivesAt(ticket);
     return {
-      token: await this.signer.signShareToken(ticket.id, ticket.arrivesAt),
-      expiresAt: ticket.arrivesAt.toISOString(),
+      token: await this.signer.signShareToken(ticket.id, expiresAt),
+      expiresAt: expiresAt.toISOString(),
     };
   }
 

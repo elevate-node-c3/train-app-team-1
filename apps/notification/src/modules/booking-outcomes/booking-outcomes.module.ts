@@ -24,6 +24,7 @@ import { TypeOrmProcessedEventStore } from '@app/messaging/consumer/typeorm-proc
 import { MessagingModule } from '@app/messaging';
 
 import { ProfileCompletedModule } from '../profile-completed/profile-completed.module.js';
+import { NotificationsStoreModule } from '../trip-notifications/notifications-store.module.js';
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { BookingRefundedConsumer } from './consumers/booking-refunded.consumer.js';
 import { RefundCompletedConsumer } from './consumers/refund-completed.consumer.js';
@@ -88,6 +89,7 @@ export function createBookingOutcomeSubscriptions(
   imports: [
     MessagingModule,
     ProfileCompletedModule,
+    NotificationsStoreModule,
     ClientsModule.registerAsync([
       {
         name: NOTIFICATION_IDENTITY_GRPC,

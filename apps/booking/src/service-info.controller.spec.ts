@@ -4,7 +4,7 @@ import { ClsService } from 'nestjs-cls';
 import request from 'supertest';
 import { ResponseInterceptor } from '@app/common/envelope/response.interceptor.js';
 import { ServiceInfoController } from './service-info.controller.js';
-import { BookingFlowRepository } from './modules/flow/booking-flow.repository.js';
+import { BookingFlowService } from './modules/flow/services/booking-flow.service.js';
 
 describe('Booking service charged-without-outcome HTTP gauge', () => {
   it('returns the live count under the real response envelope data field', async () => {
@@ -15,7 +15,7 @@ describe('Booking service charged-without-outcome HTTP gauge', () => {
       controllers: [ServiceInfoController],
       providers: [
         {
-          provide: BookingFlowRepository,
+          provide: BookingFlowService,
           useValue: { findChargedWithoutOutcome },
         },
       ],

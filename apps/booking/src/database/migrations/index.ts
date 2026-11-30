@@ -8,6 +8,7 @@ import { BookingSagaRecovery1797400000001 } from './1797400000001-booking-saga-r
 import { TicketSnapshot1797500000001 } from './1797500000001-ticket-snapshot.js';
 import { TicketCancellation1797600000001 } from './1797600000001-ticket-cancellation.js';
 import { BookingRefundOutcome1797900000001 } from './1797900000001-booking-refund-outcome.js';
+import { BookingTripDisruption1798000000003 } from './1798000000003-booking-trip-disruption.js';
 
 export const migrations = [
   CreateBookingDraftTables1793500000000,
@@ -20,4 +21,5 @@ export const migrations = [
   TicketSnapshot1797500000001,
   TicketCancellation1797600000001,
   BookingRefundOutcome1797900000001,
+  BookingTripDisruption1798000000003,
 ];

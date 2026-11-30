@@ -13,6 +13,12 @@ export class InventoryTripEntity {
   @Column({ type: 'varchar', length: 20 })
   status!: 'on_sale' | 'closed';
 
+  @Column({ name: 'closed_reason', type: 'varchar', length: 24, nullable: true })
+  closedReason!: 'cancelled' | 'withdrawn' | null;
+
+  @Column({ name: 'delay_sequence', type: 'integer', default: 0 })
+  delaySequence!: number;
+
   // Guards republication: a lower or equal version never overwrites this row.
   @Column({ name: 'timetable_version', type: 'integer' })
   timetableVersion!: number;

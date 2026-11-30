@@ -7,7 +7,7 @@ import { ErrorCode } from '@app/contracts';
 import { TypeOrmOutboxRepository } from '@app/messaging';
 
 import { BookingFlowFault } from '../../apps/booking/src/modules/flow/booking-flow-error.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
 import { TicketCancellationRepository } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.repository.js';
 import { TicketCancellationService } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.service.js';

@@ -5,7 +5,7 @@ import type { DataSource } from 'typeorm';
 import { BookingDraftEntity } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import type { BookingFlowState } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
 import {
   bookingDataSource,
   closeBookingDataSource,

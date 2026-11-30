@@ -121,8 +121,10 @@ export type BookingSeatsChangedEvent = EventEnvelope<
   BookingSeatsChangedPayloadV1
 >;
 
-/** No seat was left after a late payment; the whole charge comes back. */
-export type BookingRefundedReasonKey = 'REASON_NO_SEATS_AFTER_LATE_PAYMENT';
+/** No seat was left after a late payment, or ENR cancelled the trip; the whole charge comes back. */
+export type BookingRefundedReasonKey =
+  | 'REASON_NO_SEATS_AFTER_LATE_PAYMENT'
+  | 'REASON_TRIP_CANCELLED_BY_ENR';
 
 export interface BookingRefundedPayloadV1 {
   bookingReference: string;

@@ -17,6 +17,7 @@ service BookingService {
   rpc ContinueToPayment (ContinueToPaymentRequest) returns (BookingResponse);
   rpc AbandonBooking (ContinueBookingRequest) returns (BookingResponse);
   rpc GetBooking (ContinueBookingRequest) returns (BookingResponse);
+  rpc GetTripCancellationProgress (GetTripCancellationProgressRequest) returns (GetTripCancellationProgressResponse);
 }
 
 message SubmitBookingRequest {
@@ -220,6 +221,10 @@ message TicketCard {
   string refundDate = 19;          // 'Pending' or 'YYYY-MM-DD'
   string refundDelayMessageCode = 20; // '' or 'REFUND_DELAYED'
   TicketActions allowedActions = 21;
+  int32 boardingDelayMinutes = 22;
+  int32 alightingDelayMinutes = 23;
+  optional CivilDateTime effectiveBoardingAt = 24;
+  optional CivilDateTime effectiveAlightingAt = 25;
 }
 
 message TicketPage {
@@ -256,6 +261,10 @@ message SharedTicket {
   TripEndpoint alighting = 9;
   int32 durationMinutes = 10;
   string expiresAt = 11;
+  int32 boardingDelayMinutes = 12;
+  int32 alightingDelayMinutes = 13;
+  optional CivilDateTime effectiveBoardingAt = 14;
+  optional CivilDateTime effectiveAlightingAt = 15;
 }
 
 message TicketVerification {
@@ -276,4 +285,32 @@ message VerificationKey {
 
 message VerificationKeys {
   repeated VerificationKey keys = 1;
+}
+
+message GetTripCancellationProgressRequest {
+  optional string tripId = 1;
+  optional string cancellationId = 2;
+}
+
+message BookingTripCancellationProgress {
+  string cancellationId = 1;
+  string tripId = 2;
+  string status = 3;
+  optional int32 totalTickets = 4;
+  optional int32 totalBookings = 5;
+  int32 voidedTickets = 6;
+  int32 refundedCount = 7;
+  int32 pendingCount = 8;
+  int32 failedCount = 9;
+  int32 notifiedBookings = 10;
+  optional int32 totalAffectedBookings = 11;
+  bool seatsClosed = 12;
+  bool finished = 13;
+  string reason = 14;
+  string cancelledAt = 15;
+  optional string finishedAt = 16;
+}
+
+message GetTripCancellationProgressResponse {
+  BookingTripCancellationProgress progress = 1;
 }

@@ -85,4 +85,9 @@ export const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<ErrorCode, number>> = {
   [ErrorCode.REFUND_LIMIT_EXCEEDED]: 409,
   [ErrorCode.REFUND_NOT_FOUND]: 404,
   [ErrorCode.REFUND_NOT_RETRYABLE]: 409,
+
+  [ErrorCode.TRIP_CANCELLED]: 409,
+  [ErrorCode.TRIP_ALREADY_CANCELLED]: 409,
+  [ErrorCode.TRIP_ALREADY_DEPARTED]: 409,
+  [ErrorCode.TRIP_ALREADY_ARRIVED]: 409,
 };

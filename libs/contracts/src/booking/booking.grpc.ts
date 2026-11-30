@@ -85,3 +85,31 @@ export interface BookingResponse {
   /** A late payment forced a reallocation; the traveller's seats moved. */
   seatsChanged: boolean;
 }
+
+export interface GetTripCancellationProgressRequest {
+  tripId?: string;
+  cancellationId?: string;
+}
+
+export interface BookingTripCancellationProgress {
+  cancellationId: string;
+  tripId: string;
+  status: string;
+  totalTickets?: number;
+  totalBookings?: number;
+  voidedTickets: number;
+  refundedCount: number;
+  pendingCount: number;
+  failedCount: number;
+  notifiedBookings: number;
+  totalAffectedBookings?: number;
+  seatsClosed: boolean;
+  finished: boolean;
+  reason: string;
+  cancelledAt: string;
+  finishedAt?: string;
+}
+
+export interface GetTripCancellationProgressResponse {
+  progress: BookingTripCancellationProgress;
+}

@@ -33,6 +33,12 @@ export class RefundCompletedConsumer implements EventHandlerPort {
         skipReason: 'booking_scope_handled_by_booking_refunded',
       };
     }
+    if (payload.source === 'trip_cancellation') {
+      return {
+        status: 'skipped',
+        skipReason: 'handled_by_trip_cancellation_notification',
+      };
+    }
 
     const recipient = await this.recipients.recipientFor(payload.accountId);
     const content = renderRefundCompletedEmail(payload, recipient.language);

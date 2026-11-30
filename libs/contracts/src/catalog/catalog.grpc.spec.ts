@@ -109,6 +109,8 @@ const TRIP_RESULT_KEYS: Record<keyof TripResult, true> = {
   availableSeats: true,
   soldOut: true,
   fare: true,
+  departureDelayMinutes: true,
+  arrivalDelayMinutes: true,
 };
 
 const REQUEST_KEYS: Record<keyof SearchOneWayTripsRequest, true> = {
@@ -176,6 +178,8 @@ const TRIP_STOP_KEYS: Record<keyof TripStop, true> = {
   departure: true,
   boarding: true,
   alighting: true,
+  arrivalDelayMinutes: true,
+  departureDelayMinutes: true,
 };
 
 const STOPS_RESPONSE_KEYS: Record<keyof TripStopsResponse, true> = {
@@ -289,6 +293,10 @@ const RPC_NAMES = [
   'CreateStation',
   'UpdateStation',
   'DeactivateStation',
+  'CancelTrip',
+  'GetTripCancellation',
+  'DelayTrip',
+  'GetTripOperationalState',
 ] as const;
 
 describe('the catalog contract surface', () => {
