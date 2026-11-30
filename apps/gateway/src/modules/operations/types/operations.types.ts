@@ -1,6 +1,14 @@
 import type { CallOptions } from '@grpc/grpc-js';
 import type { Observable } from 'rxjs';
-import type { CivilDateTime } from '@app/contracts';
+import type {
+  CancelTripRequest,
+  CancelTripResponse,
+  CivilDateTime,
+  DelayTripRequest,
+  DelayTripResponse,
+  GetTripCancellationRequest,
+  TripCancellationProgressResponse,
+} from '@app/contracts';
 
 /** Gateway RPC shapes match catalog.proto. */
 
@@ -109,6 +117,24 @@ export interface OperationsGrpcClient {
     metadata?: unknown,
     options?: CallOptions,
   ): Observable<ListAuditEntriesGrpcResponse>;
+
+  cancelTrip(
+    data: CancelTripRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<CancelTripResponse>;
+
+  getTripCancellation(
+    data: GetTripCancellationRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<TripCancellationProgressResponse>;
+
+  delayTrip(
+    data: DelayTripRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<DelayTripResponse>;
 }
 
 export const OPERATIONS_GRPC_CLIENT = Symbol('OPERATIONS_GRPC_CLIENT');

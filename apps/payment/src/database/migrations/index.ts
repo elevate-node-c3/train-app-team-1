@@ -6,6 +6,7 @@ import { PaymentChargeRecovery1797400000001 } from './1797400000001-payment-char
 import { AddPaymentChargeRefundAmount1797600000002 } from './1797600000002-add-payment-charge-refund-amount.js';
 import { CreatePaymentProcessedEvent1797700000001 } from './1797700000001-create-payment-processed-event.js';
 import { CreateRefunds1797800000001 } from './1797800000001-create-refunds.js';
+import { RefundSourceAndRateLimit1798000000004 } from './1798000000004-refund-source-and-rate-limit.js';
 export const migrations: (new () => MigrationInterface)[] = [
   CreatePaymentCharges1795000000001,
   CreateStripeCustomersAndSavedCards1796000000001,
@@ -14,4 +15,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddPaymentChargeRefundAmount1797600000002,
   CreatePaymentProcessedEvent1797700000001,
   CreateRefunds1797800000001,
+  RefundSourceAndRateLimit1798000000004,
 ];

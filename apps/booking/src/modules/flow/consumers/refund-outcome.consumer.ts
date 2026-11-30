@@ -1,9 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import {
   REFUND_COMPLETED_EVENT_TYPE,
   REFUND_COMPLETED_VERSION,
   REFUND_FAILED_EVENT_TYPE,
   REFUND_FAILED_VERSION,
+  type BookingRefundedReasonKey,
   type EventEnvelope,
 } from '@app/contracts';
 import type {
@@ -14,11 +15,11 @@ import type {
 import { OUTBOX, type OutboxPort } from '@app/messaging';
 import { UNIT_OF_WORK } from '@app/common/persistence/unit-of-work.port.js';
 import type { UnitOfWorkPort } from '@app/common/persistence/unit-of-work.port.js';
-import { Inject } from '@nestjs/common';
-import { BookingFlowRepository } from './booking-flow.repository.js';
-import { TicketsRepository } from '../tickets/tickets.repository.js';
-import { parseRefundCompletedEvent, parseRefundFailedEvent } from './refund-outcome.parser.js';
-import { buildBookingRefunded } from './confirmation-events.factory.js';
+import { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
+import { TicketsRepository } from '../../tickets/tickets.repository.js';
+import { parseRefundCompletedEvent, parseRefundFailedEvent } from '../refund-outcome.parser.js';
+import { buildBookingRefunded } from '../confirmation-events.factory.js';
+import { TripDisruptionService } from '../services/trip-disruption.service.js';
 import { randomUUID } from 'node:crypto';
 
 export const REFUND_OUTCOME_QUEUES = {
@@ -49,6 +50,7 @@ export class RefundOutcomeConsumer implements EventHandlerPort {
     private readonly ticketsRepository: TicketsRepository,
     @Inject(UNIT_OF_WORK) private readonly unitOfWork: UnitOfWorkPort,
     @Inject(OUTBOX) private readonly outbox: OutboxPort,
+    @Optional() private readonly tripDisruption?: TripDisruptionService,
   ) {}
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
@@ -68,12 +70,22 @@ export class RefundOutcomeConsumer implements EventHandlerPort {
           // stale ordinary event for the same attempt: ignore
           return { status: 'handled' };
         }
-        await this.ticketsRepository.markTicketRefundOutcome(payload.ticketId, payload.bookingReference, {
-          status: 'refunded',
-          refundedAtCairoDate: payload.refundedAtCairoDate,
-          attemptNumber: payload.attemptNumber,
-          reconciled: payload.reconciled,
-        });
+        const changed = await this.ticketsRepository.markTicketRefundOutcome(
+          payload.ticketId,
+          payload.bookingReference,
+          {
+            status: 'refunded',
+            refundedAtCairoDate: payload.refundedAtCairoDate,
+            attemptNumber: payload.attemptNumber,
+            reconciled: payload.reconciled,
+          },
+        );
+        if (changed && ticket.tripCancellationId && this.tripDisruption) {
+          await this.tripDisruption.onTicketRefundSettled(
+            ticket.tripCancellationId,
+            envelope.correlationId,
+          );
+        }
         return { status: 'handled' };
       }
       // booking scope
@@ -106,7 +118,9 @@ export class RefundOutcomeConsumer implements EventHandlerPort {
                 bookingReference: payload.bookingReference,
                 accountId: payload.accountId,
                 amountPiastres: payload.amountPiastres,
-                reasonKey: 'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
+                reasonKey:
+                  (draft.cancellationReasonKey as BookingRefundedReasonKey) ??
+                  'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
               },
             }),
           );
@@ -123,11 +137,21 @@ export class RefundOutcomeConsumer implements EventHandlerPort {
         if (!ticket || ticket.bookingReference !== payload.bookingReference) {
           return { status: 'skipped', skipReason: 'unknown_ticket' };
         }
-        await this.ticketsRepository.markTicketRefundOutcome(payload.ticketId, payload.bookingReference, {
-          status: 'failed',
-          attemptNumber: payload.attemptNumber,
-          failureCode: payload.failureCode,
-        });
+        const changed = await this.ticketsRepository.markTicketRefundOutcome(
+          payload.ticketId,
+          payload.bookingReference,
+          {
+            status: 'failed',
+            attemptNumber: payload.attemptNumber,
+            failureCode: payload.failureCode,
+          },
+        );
+        if (changed && ticket.tripCancellationId && this.tripDisruption) {
+          await this.tripDisruption.onTicketRefundSettled(
+            ticket.tripCancellationId,
+            envelope.correlationId,
+          );
+        }
         return { status: 'handled' };
       }
       // booking scope: track failure in saga fields only; do not change cancellation outcome

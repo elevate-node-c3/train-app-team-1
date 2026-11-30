@@ -1,18 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
+import { type BookingRefundedReasonKey } from '@app/contracts';
 import { OUTBOX, type OutboxPort } from '@app/messaging';
 import { UNIT_OF_WORK } from '@app/common/persistence/unit-of-work.port.js';
 import type { UnitOfWorkPort } from '@app/common/persistence/unit-of-work.port.js';
 
 import type { BookingDraftEntity } from '../../draft/entities/booking-draft.entity.js';
-import { BookingFlowRepository } from '../booking-flow.repository.js';
+import { BookingFlowRepository } from '../repositories/booking-flow.repository.js';
 import {
   buildBookingConfirmed,
   buildBookingRefunded,
   buildBookingSeatsChanged,
 } from '../confirmation-events.factory.js';
 import { FlowGrpcClientsService } from './flow-grpc-clients.service.js';
-import { TicketIssuerService } from './ticket-issuer.service.js';
+import {
+  TicketIssuerService,
+  TripCancelledMidConfirmationError,
+} from './ticket-issuer.service.js';
 import { BookingFlowFault } from '../booking-flow-error.js';
 import { isIssued, toConfirmedTicket } from '../../tickets/ticket-view.js';
 
@@ -53,6 +57,12 @@ export class BookingConfirmationService {
   }
 
   private async settle(draft: BookingDraftEntity): Promise<void> {
+    const tripIds = draft.holdIntent?.legs.map((leg) => leg.tripId) ?? [];
+    if (await this.isAnyTripCancelled(tripIds, draft.correlationId ?? draft.id)) {
+      await this.abortToCancelledRefund(draft.id);
+      return;
+    }
+
     const settlement = await this.clients.settleHold(
       {
         ownerId: draft.userId,
@@ -79,95 +89,132 @@ export class BookingConfirmationService {
 
   /** Tickets, the state change, and the outbox append: one transaction. */
   private async confirm(draft: BookingDraftEntity): Promise<void> {
-    await this.unitOfWork.withTransaction(async (ctx) => {
-      if (!(await this.repository.lockForConfirmation(ctx, draft.id))) return;
-      const passengers = draft.passengerSnapshot ?? [];
-      const tripIds = draft.holdIntent?.legs.map((leg) => leg.tripId) ?? [];
-      const seats = draft.settledSeats ?? [];
-      const pairs = new Set(
-        seats.map((seat) => `${seat.passengerRef}:${seat.tripId}`),
-      );
-      if (
-        passengers.length === 0 ||
-        tripIds.length === 0 ||
-        seats.length !== passengers.length * tripIds.length ||
-        pairs.size !== seats.length ||
-        passengers.some((passenger) =>
-          tripIds.some(
-            (tripId) => !pairs.has(`${passenger.passengerRef}:${tripId}`),
-          ),
-        )
-      ) {
-        throw new BookingFlowFault(
-          'Settlement does not cover every passenger and leg',
+    const tripIds = draft.holdIntent?.legs.map((leg) => leg.tripId) ?? [];
+    if (await this.isAnyTripCancelled(tripIds, draft.correlationId ?? draft.id)) {
+      await this.abortToCancelledRefund(draft.id);
+      return;
+    }
+
+    try {
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        if (!(await this.repository.lockForConfirmation(ctx, draft.id))) return;
+        const passengers = draft.passengerSnapshot ?? [];
+        const seats = draft.settledSeats ?? [];
+        const pairs = new Set(
+          seats.map((seat) => `${seat.passengerRef}:${seat.tripId}`),
         );
-      }
-      const tickets = await this.ticketIssuer.issue(ctx, draft);
-      if (
-        tickets.length !== seats.length ||
-        tickets.some(
-          (ticket) =>
-            !seats.some(
-              (seat) =>
-                seat.passengerRef === ticket.passengerRef &&
-                seat.tripId === ticket.tripId &&
-                seat.coachNumber === ticket.coachNumber &&
-                seat.seatNumber === ticket.seatNumber,
+        if (
+          passengers.length === 0 ||
+          tripIds.length === 0 ||
+          seats.length !== passengers.length * tripIds.length ||
+          pairs.size !== seats.length ||
+          passengers.some((passenger) =>
+            tripIds.some(
+              (tripId) => !pairs.has(`${passenger.passengerRef}:${tripId}`),
             ),
-        )
-      ) {
-        throw new BookingFlowFault('Tickets do not cover the settled seats');
-      }
-      const confirmed = await this.repository.confirm(ctx, draft.id);
-      if (!confirmed)
-        throw new BookingFlowFault('The confirmation guard did not hold');
+          )
+        ) {
+          throw new BookingFlowFault(
+            'Settlement does not cover every passenger and leg',
+          );
+        }
+        const tickets = await this.ticketIssuer.issue(ctx, draft);
+        if (
+          tickets.length !== seats.length ||
+          tickets.some(
+            (ticket) =>
+              !seats.some(
+                (seat) =>
+                  seat.passengerRef === ticket.passengerRef &&
+                  seat.tripId === ticket.tripId &&
+                  seat.coachNumber === ticket.coachNumber &&
+                  seat.seatNumber === ticket.seatNumber,
+              ),
+          )
+        ) {
+          throw new BookingFlowFault('Tickets do not cover the settled seats');
+        }
+        const confirmed = await this.repository.confirm(ctx, draft.id);
+        if (!confirmed)
+          throw new BookingFlowFault('The confirmation guard did not hold');
 
-      const correlationId = draft.correlationId ?? draft.id;
-      const occurredAt = new Date();
-      // The email is built from the event alone (TA-108), so every ticket it
-      // carries must be one issued with what it prints.
-      const issued = tickets.filter(isIssued);
-      if (issued.length !== tickets.length) {
-        throw new BookingFlowFault('A ticket was issued without its snapshot');
-      }
+        const correlationId = draft.correlationId ?? draft.id;
+        const occurredAt = new Date();
+        // The email is built from the event alone (TA-108), so every ticket it
+        // carries must be one issued with what it prints.
+        const issued = tickets.filter(isIssued);
+        if (issued.length !== tickets.length) {
+          throw new BookingFlowFault('A ticket was issued without its snapshot');
+        }
 
-      await this.outbox.append(
-        ctx,
-        buildBookingConfirmed({
-          eventId: randomUUID(),
-          correlationId,
-          occurredAt,
-          payload: {
-            bookingReference: draft.id,
-            totalPiastres: draft.totalPiastres ?? 0,
-            tickets: issued.map(toConfirmedTicket),
-            accountId: draft.userId,
-            bookingCode: issued[0]?.snapshot.bookingCode ?? '',
-          },
-        }),
-      );
-
-      if (draft.seatsChanged) {
         await this.outbox.append(
           ctx,
-          buildBookingSeatsChanged({
+          buildBookingConfirmed({
             eventId: randomUUID(),
             correlationId,
             occurredAt,
             payload: {
               bookingReference: draft.id,
+              totalPiastres: draft.totalPiastres ?? 0,
+              tickets: issued.map(toConfirmedTicket),
               accountId: draft.userId,
-              seats: (draft.settledSeats ?? []).map((seat) => ({
-                passengerRef: seat.passengerRef,
-                tripId: seat.tripId,
-                coachNumber: seat.coachNumber,
-                seatNumber: seat.seatNumber,
-              })),
+              bookingCode: issued[0]?.snapshot.bookingCode ?? '',
             },
           }),
         );
+
+        if (draft.seatsChanged) {
+          await this.outbox.append(
+            ctx,
+            buildBookingSeatsChanged({
+              eventId: randomUUID(),
+              correlationId,
+              occurredAt,
+              payload: {
+                bookingReference: draft.id,
+                accountId: draft.userId,
+                seats: (draft.settledSeats ?? []).map((seat) => ({
+                  passengerRef: seat.passengerRef,
+                  tripId: seat.tripId,
+                  coachNumber: seat.coachNumber,
+                  seatNumber: seat.seatNumber,
+                })),
+              },
+            }),
+          );
+        }
+      });
+    } catch (error: unknown) {
+      if (error instanceof TripCancelledMidConfirmationError) {
+        await this.abortToCancelledRefund(draft.id);
+        return;
       }
-    });
+      throw error;
+    }
+  }
+
+  private async isAnyTripCancelled(
+    tripIds: readonly string[],
+    correlationId: string,
+  ): Promise<boolean> {
+    if (typeof this.repository.findCancelledTripIds === 'function') {
+      const local = await this.repository.findCancelledTripIds(tripIds);
+      if (local.length > 0) return true;
+    }
+    if (typeof this.clients.isTripCancelled === 'function') {
+      for (const tripId of tripIds) {
+        if (await this.clients.isTripCancelled(tripId, correlationId)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private async abortToCancelledRefund(bookingId: string): Promise<void> {
+    await this.unitOfWork.withTransaction((ctx) =>
+      this.repository.abortConfirmationForCancelledTrip(ctx, bookingId),
+    );
   }
 
   private async payRefund(draft: BookingDraftEntity): Promise<void> {
@@ -236,7 +283,9 @@ export class BookingConfirmationService {
               bookingReference: draft.id,
               accountId: draft.userId,
               amountPiastres: draft.totalPiastres ?? 0,
-              reasonKey: 'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
+              reasonKey:
+                (draft.cancellationReasonKey as BookingRefundedReasonKey) ??
+                'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
             },
           }),
         );

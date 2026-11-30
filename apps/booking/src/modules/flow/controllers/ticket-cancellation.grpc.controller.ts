@@ -15,13 +15,13 @@ import {
   type PreviewTicketCancellationResponse,
 } from '@app/contracts';
 
-import { BookingFlowError } from './booking-flow-error.js';
+import { BookingFlowError } from '../booking-flow-error.js';
 import {
   ConfirmTicketCancellationRequestDto,
   PreviewTicketCancellationRequestDto,
-} from './dto/ticket-cancellation-request.dto.js';
-import { TicketCancellationService } from './services/ticket-cancellation.service.js';
-import { toRpcException } from './to-rpc-exception.js';
+} from '../dto/ticket-cancellation-request.dto.js';
+import { TicketCancellationService } from '../services/ticket-cancellation.service.js';
+import { toRpcException } from '../to-rpc-exception.js';
 
 /** Transport only: the caller and correlation come from gateway metadata. */
 @Controller()

@@ -97,10 +97,15 @@ export class TicketsRepository {
       `SELECT t.*, k.bucket, k.sort_key::text AS sort_key
          FROM ticket t
         CROSS JOIN LATERAL (
-          SELECT CASE WHEN t.arrives_at > $2 THEN 0 ELSE 1 END AS bucket,
-                 CASE WHEN t.arrives_at > $2
-                      THEN extract(epoch FROM t.departs_at)
-                      ELSE -extract(epoch FROM t.departs_at) END AS sort_key
+          SELECT CASE
+                   WHEN (t.arrives_at + (t.alighting_delay_minutes * interval '1 minute')) > $2
+                   THEN 0 ELSE 1
+                 END AS bucket,
+                 CASE
+                   WHEN (t.arrives_at + (t.alighting_delay_minutes * interval '1 minute')) > $2
+                   THEN extract(epoch FROM (t.departs_at + (t.boarding_delay_minutes * interval '1 minute')))
+                   ELSE -extract(epoch FROM (t.departs_at + (t.boarding_delay_minutes * interval '1 minute')))
+                 END AS sort_key
         ) k
         WHERE t.owner_id = $1
           AND t.snapshot IS NOT NULL
@@ -151,6 +156,11 @@ type TicketPageRow = {
   refunded_at_cairo_date: TicketEntity['refundedAtCairoDate'];
   refund_attempt_number: TicketEntity['refundAttemptNumber'];
   refund_failure_code: TicketEntity['refundFailureCode'];
+  fee_share_piastres?: number;
+  boarding_delay_minutes?: number;
+  alighting_delay_minutes?: number;
+  trip_cancellation_id?: string | null;
+  voided_at?: Date | null;
   bucket: number;
   sort_key: string;
 };
@@ -178,5 +188,10 @@ function ticketOf(row: TicketPageRow): TicketEntity {
     refundedAtCairoDate: row.refunded_at_cairo_date,
     refundAttemptNumber: row.refund_attempt_number,
     refundFailureCode: row.refund_failure_code,
+    feeSharePiastres: Number(row.fee_share_piastres ?? 0),
+    boardingDelayMinutes: Number(row.boarding_delay_minutes ?? 0),
+    alightingDelayMinutes: Number(row.alighting_delay_minutes ?? 0),
+    tripCancellationId: row.trip_cancellation_id ?? null,
+    voidedAt: row.voided_at ?? null,
   });
 }

@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package train.notification.v1;
+
+service NotificationService {
+  rpc ListNotifications (ListNotificationsRequest) returns (ListNotificationsResponse);
+  rpc GetUnreadCount (GetUnreadCountRequest) returns (UnreadCountResponse);
+  rpc MarkNotificationRead (MarkNotificationReadRequest) returns (MarkNotificationReadResponse);
+}
+
+message ListNotificationsRequest {
+  int32 limit = 1;
+  string cursor = 2;
+  string language = 3;
+}
+
+message NotificationInboxItem {
+  string id = 1;
+  string kind = 2;
+  string title = 3;
+  string body = 4;
+  string metadataJson = 5;
+  bool read = 6;
+  string readAt = 7;
+  string createdAt = 8;
+}
+
+message ListNotificationsResponse {
+  repeated NotificationInboxItem items = 1;
+  int32 unreadCount = 2;
+  string nextCursor = 3;
+}
+
+message GetUnreadCountRequest {}
+
+message UnreadCountResponse {
+  int32 unreadCount = 1;
+}
+
+message MarkNotificationReadRequest {
+  string notificationId = 1;
+}
+
+message MarkNotificationReadResponse {
+  string notificationId = 1;
+  string readAt = 2;
+  int32 unreadCount = 3;
+}
+

@@ -37,4 +37,14 @@ describe('quoteCancellation', () => {
   it('rounds half-up in the passenger\'s favor at 50%', () => {
     expect(quoteCancellation(base(6 * 3600_000, { farePiastres: 15501 }))).toEqual({ allowed: true, tier: 'HALF', refundPiastres: 7751 });
   });
+  it('offers 100% at 90 minutes before delayed departure for 60m and 65m delays, refuses at 59m, and refuses after delayed departure', () => {
+    // Scheduled 12:00, delayed 65m -> delayed departure 13:05; 90m before 13:05 is 11:35 (deltaMs = 25m)
+    expect(quoteCancellation(base(25 * 60_000, { delayMinutes: 65 }))).toEqual({ allowed: true, tier: 'FULL', refundPiastres: 15500 });
+    // Exactly 60m delay -> delayed departure 13:00; 90m before 13:00 is 11:30 (deltaMs = 30m)
+    expect(quoteCancellation(base(30 * 60_000, { delayMinutes: 60 }))).toEqual({ allowed: true, tier: 'FULL', refundPiastres: 15500 });
+    // 59m delay -> delayed departure 12:59; 90m before 12:59 is < 2h -> BR-42 refuses
+    expect(quoteCancellation(base(31 * 60_000, { delayMinutes: 59 }))).toEqual({ allowed: false, code: ErrorCode.CANCELLATION_WINDOW_CLOSED });
+    // After delayed departure (now = 13:06 for 65m delay -> deltaMs = -66m) -> refused
+    expect(quoteCancellation(base(-66 * 60_000, { delayMinutes: 65 }))).toEqual({ allowed: false, code: ErrorCode.CANCELLATION_WINDOW_CLOSED });
+  });
 });

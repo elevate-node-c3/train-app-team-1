@@ -128,4 +128,23 @@ export class TicketEntity {
     nullable: true,
   })
   cancellationIdempotencyKey!: string | null;
+
+  // -------------------------------------------------------------------------
+  // Trip disruption (cancel & delay): fixed fee share and cumulative delays.
+  // -------------------------------------------------------------------------
+
+  @Column({ name: 'fee_share_piastres', type: 'integer', default: 0 })
+  feeSharePiastres!: number;
+
+  @Column({ name: 'boarding_delay_minutes', type: 'integer', default: 0 })
+  boardingDelayMinutes!: number;
+
+  @Column({ name: 'alighting_delay_minutes', type: 'integer', default: 0 })
+  alightingDelayMinutes!: number;
+
+  @Column({ name: 'trip_cancellation_id', type: 'uuid', nullable: true })
+  tripCancellationId!: string | null;
+
+  @Column({ name: 'voided_at', type: 'timestamptz', nullable: true })
+  voidedAt!: Date | null;
 }

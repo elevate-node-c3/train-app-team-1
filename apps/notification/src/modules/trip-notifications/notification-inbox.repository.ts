@@ -1,0 +1,304 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import type { EntityManager, Repository } from 'typeorm';
+import type {
+  BookingConfirmedTicketV1,
+  NotificationInboxItem,
+  TripDelayedPayloadV1,
+} from '@app/contracts';
+import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
+import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
+
+import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
+import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
+import { TripReminderEntity } from './entities/trip-reminder.entity.js';
+
+const REMINDER_LEAD_HOURS = 24;
+
+@Injectable()
+export class NotificationInboxRepository {
+  constructor(
+    @InjectRepository(NotificationInboxEntity)
+    private readonly inbox: Repository<NotificationInboxEntity>,
+    @InjectRepository(PushDeliveryEntity)
+    private readonly pushes: Repository<PushDeliveryEntity>,
+    @InjectRepository(TripReminderEntity)
+    private readonly reminders: Repository<TripReminderEntity>,
+  ) {}
+
+  async recordInboxEntry(
+    ctx: TransactionContext,
+    input: {
+      accountId: string;
+      dedupKey: string;
+      kind: string;
+      titleEn: string;
+      titleAr: string;
+      bodyEn: string;
+      bodyAr: string;
+      metadata: Record<string, unknown>;
+    },
+  ): Promise<boolean> {
+    const rows = unwrap<{ id: string }>(
+      await entityManagerOf(ctx).query(
+        `INSERT INTO notification_inbox (
+           id, account_id, dedup_key, kind, title_en, title_ar, body_en, body_ar, metadata
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)
+         ON CONFLICT (dedup_key) DO NOTHING
+         RETURNING id`,
+        [
+          randomUUID(),
+          input.accountId,
+          input.dedupKey,
+          input.kind,
+          input.titleEn,
+          input.titleAr,
+          input.bodyEn,
+          input.bodyAr,
+          JSON.stringify(input.metadata),
+        ],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  async recordPushDelivery(
+    ctx: TransactionContext,
+    input: {
+      accountId: string;
+      dedupKey: string;
+      kind: string;
+      language: string;
+      title: string;
+      body: string;
+      data: Record<string, unknown>;
+    },
+  ): Promise<boolean> {
+    const rows = unwrap<{ id: string }>(
+      await entityManagerOf(ctx).query(
+        `INSERT INTO push_delivery (
+           id, account_id, dedup_key, kind, language, title, body, data
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+         ON CONFLICT (dedup_key) DO NOTHING
+         RETURNING id`,
+        [
+          randomUUID(),
+          input.accountId,
+          input.dedupKey,
+          input.kind,
+          input.language,
+          input.title,
+          input.body,
+          JSON.stringify(input.data),
+        ],
+      ),
+    );
+    return rows.length > 0;
+  }
+
+  async hasInboxDedupKey(dedupKey: string): Promise<boolean> {
+    const row = await this.inbox.findOne({
+      where: { dedupKey },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
+  async listInbox(input: {
+    accountId: string;
+    limit: number;
+    cursor?: string;
+    language?: string;
+  }): Promise<{
+    items: NotificationInboxItem[];
+    unreadCount: number;
+    nextCursor: string;
+  }> {
+    const limit = Math.min(Math.max(input.limit || 20, 1), 100);
+    const decoded = decodeCursor(input.cursor);
+    const rows = await this.inbox.query(
+      `SELECT id, kind, title_en, title_ar, body_en, body_ar, metadata, read_at, created_at
+         FROM notification_inbox
+        WHERE account_id = $1
+          AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
+        ORDER BY created_at DESC, id DESC
+        LIMIT $4`,
+      [input.accountId, decoded?.createdAt ?? null, decoded?.id ?? null, limit + 1],
+    );
+    const typed = rows as Array<{
+      id: string;
+      kind: string;
+      title_en: string;
+      title_ar: string;
+      body_en: string;
+      body_ar: string;
+      metadata: Record<string, unknown>;
+      read_at: Date | null;
+      created_at: Date;
+    }>;
+
+    const hasMore = typed.length > limit;
+    const page = hasMore ? typed.slice(0, limit) : typed;
+    const lang = input.language === 'ar' ? 'ar' : 'en';
+
+    const items: NotificationInboxItem[] = page.map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: lang === 'ar' ? row.title_ar : row.title_en,
+      body: lang === 'ar' ? row.body_ar : row.body_en,
+      metadataJson: JSON.stringify(row.metadata ?? {}),
+      read: row.read_at !== null,
+      readAt: row.read_at ? new Date(row.read_at).toISOString() : '',
+      createdAt: new Date(row.created_at).toISOString(),
+    }));
+
+    const last = page.at(-1);
+    const nextCursor =
+      hasMore && last ? encodeCursor(new Date(last.created_at), last.id) : '';
+    const unreadCount = await this.getUnreadCount(input.accountId);
+
+    return { items, unreadCount, nextCursor };
+  }
+
+  async getUnreadCount(accountId: string): Promise<number> {
+    const rows = (await this.inbox.query(
+      `SELECT COUNT(*)::int AS cnt FROM notification_inbox WHERE account_id = $1 AND read_at IS NULL`,
+      [accountId],
+    )) as Array<{ cnt: number }>;
+    return Number(rows[0]?.cnt ?? 0);
+  }
+
+  async markRead(
+    accountId: string,
+    notificationId: string,
+  ): Promise<{ notificationId: string; readAt: string; unreadCount: number } | null> {
+    const updated = unwrap<{ id: string; read_at: Date }>(
+      await this.inbox.query(
+        `UPDATE notification_inbox
+            SET read_at = COALESCE(read_at, now())
+          WHERE id = $1 AND account_id = $2
+         RETURNING id, read_at`,
+        [notificationId, accountId],
+      ),
+    );
+    if (updated.length === 0) return null;
+    const unreadCount = await this.getUnreadCount(accountId);
+    return {
+      notificationId: updated[0].id,
+      readAt: new Date(updated[0].read_at).toISOString(),
+      unreadCount,
+    };
+  }
+
+  async seedRemindersForBooking(
+    bookingReference: string,
+    accountId: string,
+    tickets: readonly BookingConfirmedTicketV1[],
+  ): Promise<void> {
+    for (const ticket of tickets) {
+      const scheduledDeparture = new Date(ticket.boarding.at.iso);
+      const remindAt = new Date(
+        scheduledDeparture.getTime() - REMINDER_LEAD_HOURS * 3_600_000,
+      );
+      await this.reminders.query(
+        `INSERT INTO trip_reminder (
+           id, booking_reference, ticket_id, trip_id, account_id,
+           boarding_station_id, scheduled_departure_at, effective_departure_at,
+           boarding_delay_minutes, remind_at, status
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled')
+         ON CONFLICT (ticket_id) DO NOTHING`,
+        [
+          randomUUID(),
+          bookingReference,
+          ticket.ticketId,
+          ticket.tripId,
+          accountId,
+          ticket.boarding.stationId,
+          scheduledDeparture,
+          remindAt,
+        ],
+      );
+    }
+  }
+
+  async cancelRemindersForBooking(
+    ctx: TransactionContext,
+    bookingReference: string,
+    tripId: string,
+  ): Promise<void> {
+    await this.remindersManager(ctx).query(
+      `UPDATE trip_reminder
+          SET status = 'cancelled', updated_at = now()
+        WHERE booking_reference = $1 AND trip_id = $2 AND status = 'scheduled'`,
+      [bookingReference, tripId],
+    );
+  }
+
+  async rescheduleRemindersForDelay(
+    ctx: TransactionContext,
+    payload: TripDelayedPayloadV1,
+  ): Promise<number> {
+    const em = this.remindersManager(ctx);
+    let updated = 0;
+    for (const stop of payload.affectedStops) {
+      if (stop.departureDelayMinutes <= 0) continue;
+      const rows = unwrap<{ id: string }>(
+        await em.query(
+          `UPDATE trip_reminder
+              SET boarding_delay_minutes = GREATEST(boarding_delay_minutes, $3),
+                  effective_departure_at = scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute'),
+                  remind_at = (scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute')) - interval '24 hours',
+                  updated_at = now()
+            WHERE trip_id = $1
+              AND boarding_station_id = $2
+              AND status = 'scheduled'
+           RETURNING id`,
+          [payload.tripId, stop.stationId, stop.departureDelayMinutes],
+        ),
+      );
+      updated += rows.length;
+    }
+    return updated;
+  }
+
+  private remindersManager(ctx?: TransactionContext): EntityManager {
+    return ctx ? entityManagerOf(ctx) : this.reminders.manager;
+  }
+}
+
+function encodeCursor(createdAt: Date, id: string): string {
+  return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
+}
+
+function decodeCursor(
+  cursor?: string,
+): { createdAt: Date; id: string } | null {
+  if (!cursor) return null;
+  try {
+    const raw = Buffer.from(cursor, 'base64url').toString('utf8');
+    const [iso, id] = raw.split('|');
+    if (!iso || !id) return null;
+    const createdAt = new Date(iso);
+    if (!Number.isFinite(createdAt.getTime())) return null;
+    return { createdAt, id };
+  } catch {
+    return null;
+  }
+}
+
+function unwrap<T>(result: unknown): T[] {
+  if (!Array.isArray(result)) return [];
+  if (
+    result.length === 2 &&
+    Array.isArray(result[0]) &&
+    typeof result[1] === 'number'
+  ) {
+    return result[0] as T[];
+  }
+  return result as T[];
+}
+

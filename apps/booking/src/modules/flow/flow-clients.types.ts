@@ -2,6 +2,7 @@ import type {
   CancelChargeRequest,
   CancelChargeResponse,
   GetHoldRequest,
+  GetTripOperationalStateRequest,
   HoldSnapshot,
   QuoteBookingRequest,
   QuoteBookingResponse,
@@ -11,6 +12,7 @@ import type {
   SettlementSnapshot,
   StartChargeRequest,
   StartChargeResponse,
+  TripOperationalStateResponse,
 } from '@app/contracts';
 import type { Observable } from 'rxjs';
 
@@ -30,6 +32,11 @@ export interface CatalogFlowClient {
     metadata?: unknown,
     options?: { deadline: number },
   ): Observable<QuoteBookingResponse>;
+  getTripOperationalState(
+    request: GetTripOperationalStateRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<TripOperationalStateResponse>;
 }
 
 export interface PaymentFlowClient {

@@ -63,6 +63,8 @@ export class TripStopsService {
       stationNameAr: row.stationNameAr,
       arrivalMillis: row.arrivalAt?.getTime() ?? null,
       departureMillis: row.departureAt?.getTime() ?? null,
+      arrivalDelayMinutes: row.arrivalDelayMinutes,
+      departureDelayMinutes: row.departureDelayMinutes,
     }));
 
     await this.cache.set(
@@ -100,6 +102,12 @@ export class TripStopsService {
         : { departure: civilDateTimeOf(new Date(stop.departureMillis)) }),
       boarding: index === 0,
       alighting: index === stops.length - 1,
+      ...(stop.arrivalDelayMinutes !== undefined
+        ? { arrivalDelayMinutes: stop.arrivalDelayMinutes }
+        : {}),
+      ...(stop.departureDelayMinutes !== undefined
+        ? { departureDelayMinutes: stop.departureDelayMinutes }
+        : {}),
     }));
   }
 }

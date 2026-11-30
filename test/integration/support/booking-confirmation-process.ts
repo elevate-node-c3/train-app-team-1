@@ -4,7 +4,7 @@ import { NestFactory } from '@nestjs/core';
 import { MigrationRunnerService } from '@app/common';
 import { EventConsumerService } from '@app/messaging';
 import { BookingModule } from '../../../apps/booking/src/booking.module.js';
-import { BookingFlowRepository } from '../../../apps/booking/src/modules/flow/booking-flow.repository.js';
+import { BookingFlowRepository } from '../../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
 
 // Observe actual completed broker deliveries, including the deduplication path.
 // oxlint-disable-next-line typescript/unbound-method -- Rebound to the actual consumer below.

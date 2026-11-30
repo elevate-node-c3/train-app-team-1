@@ -2,6 +2,12 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import type { EntityManager } from 'typeorm';
 
+import {
+  composeAllocationOutcome,
+  type AllocationOutcome,
+  type HoldEventLegV1,
+  type HoldLifecyclePayloadV1,
+} from '@app/contracts';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 
@@ -132,7 +138,9 @@ export class SeatPlanRepository {
     // which returns rows directly. Destructure so an empty match is visible.
     const [closed] = (await manager.query(
       `UPDATE inventory_trip
-       SET status = 'closed', updated_at = now()
+       SET status = 'closed',
+           closed_reason = COALESCE(closed_reason, 'withdrawn'),
+           updated_at = now()
        WHERE id = $1
        RETURNING id`,
       [tripId],
@@ -143,6 +151,155 @@ export class SeatPlanRepository {
       // so fail transiently and let the platform retry, then dead-letter.
       throw new Error(`Cannot close unknown trip ${tripId}`);
     }
+  }
+
+  /**
+   * Close a cancelled trip (BR-48), release active held occupations back so
+   * holds (including round-trips) are terminated cleanly, and leave sold seats
+   * untouched so no seat returns to sale.
+   */
+  async cancelTripAndReleaseHolds(
+    ctx: TransactionContext,
+    tripId: string,
+    now: Date,
+  ): Promise<{ closed: boolean; releasedHolds: HoldLifecyclePayloadV1[] }> {
+    const manager = entityManagerOf(ctx);
+    const [closedRows] = (await manager.query(
+      `UPDATE inventory_trip
+          SET status = 'closed',
+              closed_reason = 'cancelled',
+              updated_at = $2
+        WHERE id = $1
+        RETURNING id`,
+      [tripId, now],
+    )) as [{ id: string }[], number];
+
+    if (closedRows.length === 0) {
+      return { closed: false, releasedHolds: [] };
+    }
+
+    const holdRows = (await manager.query(
+      `WITH target_holds AS (
+         SELECT DISTINCT h.id
+           FROM seat_hold_group h
+           JOIN seat_hold_leg l ON l.hold_id = h.id
+          WHERE l.trip_id = $1
+            AND h.state = 'held'
+          ORDER BY h.id
+       ),
+       updated_holds AS (
+         UPDATE seat_hold_group h
+            SET state = 'cancelled',
+                version = h.version + 1,
+                released_at = $2,
+                updated_at = $2
+           FROM target_holds t
+          WHERE h.id = t.id
+         RETURNING h.id, h.booking_key, h.owner_id, h.version,
+                   h.expires_at, h.extension_used
+       )
+       SELECT u.id AS "holdId",
+              u.booking_key AS "bookingKey",
+              u.owner_id AS "ownerId",
+              u.version,
+              u.expires_at AS "expiresAt",
+              u.extension_used AS "extensionUsed",
+              COALESCE((
+                SELECT jsonb_agg(jsonb_build_object(
+                  'tripId', l.trip_id,
+                  'travelClassId', l.travel_class_id,
+                  'originStationId', l.origin_station_id,
+                  'destinationStationId', l.destination_station_id,
+                  'originPosition', l.origin_position,
+                  'destinationPosition', l.destination_position,
+                  'outcome', l.outcome
+                ) ORDER BY l.trip_id)
+                FROM seat_hold_leg l WHERE l.hold_id = u.id
+              ), '[]'::jsonb) AS legs
+         FROM updated_holds u
+        ORDER BY u.id`,
+      [tripId, now],
+    )) as Array<{
+      holdId: string;
+      bookingKey: string;
+      ownerId: string;
+      version: number;
+      expiresAt: Date | string;
+      extensionUsed: boolean;
+      legs: Array<HoldEventLegV1 & { outcome: AllocationOutcome }>;
+    }>;
+
+    if (holdRows.length > 0) {
+      await manager.query(
+        `UPDATE seat_occupation
+            SET state = 'released',
+                released_at = $2,
+                updated_at = $2
+          WHERE hold_id = ANY($1::uuid[])
+            AND state = 'held'
+            AND released_at IS NULL`,
+        [holdRows.map((h) => h.holdId), now],
+      );
+    }
+
+    const releasedHolds: HoldLifecyclePayloadV1[] = holdRows.map((row) => ({
+      holdId: row.holdId,
+      bookingKey: row.bookingKey,
+      ownerId: row.ownerId,
+      aggregateVersion: Number(row.version),
+      state: 'CANCELLED',
+      allocationOutcome: composeAllocationOutcome(
+        row.legs.map((l) => l.outcome),
+      ),
+      legs: row.legs,
+      expiresAt: new Date(row.expiresAt).toISOString(),
+      extensionUsed: Boolean(row.extensionUsed),
+      reason: 'released',
+    }));
+
+    return { closed: true, releasedHolds };
+  }
+
+  /** Shift inventory stop instants for BR-16 sales-cutoff enforcement after a delay. */
+  async applyDelay(
+    ctx: TransactionContext,
+    input: {
+      tripId: string;
+      delaySequence: number;
+      fromPosition: number;
+      deltaMinutes: number;
+    },
+  ): Promise<boolean> {
+    const manager = entityManagerOf(ctx);
+    const [updated] = (await manager.query(
+      `UPDATE inventory_trip
+          SET delay_sequence = $2,
+              updated_at = now()
+        WHERE id = $1
+          AND delay_sequence < $2
+        RETURNING id`,
+      [input.tripId, input.delaySequence],
+    )) as [{ id: string }[], number];
+
+    if (updated.length === 0) return false;
+
+    await manager.query(
+      `UPDATE trip_stop
+          SET departure_at = CASE
+                WHEN departure_at IS NOT NULL
+                  THEN departure_at + ($3 * interval '1 minute')
+                ELSE NULL
+              END,
+              arrival_at = CASE
+                WHEN position > $2 AND arrival_at IS NOT NULL
+                  THEN arrival_at + ($3 * interval '1 minute')
+                ELSE arrival_at
+              END
+        WHERE trip_id = $1
+          AND position >= $2`,
+      [input.tripId, input.fromPosition, input.deltaMinutes],
+    );
+    return true;
   }
 
   private seatCountByClass(plan: SeatPlan): Record<string, number> {

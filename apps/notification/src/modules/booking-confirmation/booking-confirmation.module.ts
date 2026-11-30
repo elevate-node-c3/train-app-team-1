@@ -15,6 +15,7 @@ import { TypeOrmProcessedEventStore } from '@app/messaging/consumer/typeorm-proc
 import { MessagingModule } from '@app/messaging';
 
 import { BookingOutcomesModule } from '../booking-outcomes/booking-outcomes.module.js';
+import { NotificationsStoreModule } from '../trip-notifications/notifications-store.module.js';
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { BookingConfirmedConsumer } from './booking-confirmed.consumer.js';
 
@@ -40,7 +41,7 @@ export function createBookingConfirmationSubscriptions(
 
 /** TA-108: the booking confirmation email, with every ticket and its QR. */
 @Module({
-  imports: [MessagingModule, BookingOutcomesModule],
+  imports: [MessagingModule, BookingOutcomesModule, NotificationsStoreModule],
   providers: [
     BookingConfirmedConsumer,
     NodemailerEmailSender,

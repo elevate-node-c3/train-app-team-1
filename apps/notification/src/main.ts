@@ -2,7 +2,12 @@ import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { setupApp, validateEnv } from '@app/common';
 import { notificationEnvSchema } from './config/env.schema.js';
-import { getHealthProtoPath, HEALTH_PACKAGE_NAME } from '@app/contracts';
+import {
+  getHealthProtoPath,
+  getNotificationProtoPath,
+  HEALTH_PACKAGE_NAME,
+  NOTIFICATION_PACKAGE_NAME,
+} from '@app/contracts';
 import { NotificationModule } from './notification.module.js';
 
 // Reject invalid configuration before Nest starts.
@@ -17,9 +22,10 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: HEALTH_PACKAGE_NAME,
-      protoPath: getHealthProtoPath(),
+      package: [HEALTH_PACKAGE_NAME, NOTIFICATION_PACKAGE_NAME],
+      protoPath: [getHealthProtoPath(), getNotificationProtoPath()],
       url: `0.0.0.0:${grpcPort}`,
+      loader: { enums: String, arrays: true },
     },
   });
 

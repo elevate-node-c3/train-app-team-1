@@ -46,7 +46,10 @@ export class PaymentRecoveryWorker
   async scan(): Promise<void> {
     await this.webhooks.processPending();
     await this.refundWebhooks.processPending();
-    await this.refunds.runOnce();
+    for (let batch = 0; batch < 10 && !this.stopping; batch += 1) {
+      const processed = await this.refunds.runOnce(50);
+      if (processed < 50) break;
+    }
     await this.refundWebhooks.reconcile();
     await this.refundWebhooks.processPending();
     await this.intents.recoverPending();

@@ -1,6 +1,9 @@
 import type { EventEnvelope } from './event-envelope.js';
 import { EVENT_TYPES } from './event-types.js';
-import type { RefundScope } from './refund-completed-event.js';
+import type {
+  RefundScope,
+  RefundSource,
+} from './refund-completed-event.js';
 
 export const REFUND_FAILED_EVENT_TYPE = EVENT_TYPES.refundFailed;
 
@@ -18,6 +21,7 @@ export interface RefundFailedPayloadV1 {
   failureCode: string;
   failureMessage: string;
   retryable: boolean;
+  source?: RefundSource;
 }
 
 export const REFUND_FAILED_PAYLOAD_KEYS = [

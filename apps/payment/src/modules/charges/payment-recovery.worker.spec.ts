@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SchemaReadinessGate } from '@app/common/persistence/schema-readiness.gate.js';
 import type { ChargeWebhookService } from './services/charge-webhook.service.js';
 import type { PaymentIntentService } from './services/payment-intent.service.js';
+import type { RefundWebhookService } from './services/refund-webhook.service.js';
+import type { RefundExecutionWorker } from './workers/refund-execution.worker.js';
 import type { StripeEventRepository } from './repositories/stripe-event.repository.js';
 import { PaymentRecoveryWorker } from './payment-recovery.worker.js';
 
@@ -13,12 +15,19 @@ afterEach(() => {
 describe('PaymentRecoveryWorker production lifecycle', () => {
   function fixture(whenReady: Promise<void> = Promise.resolve()) {
     const webhooks = { processPending: vi.fn().mockResolvedValue(0) };
+    const refundWebhooks = {
+      processPending: vi.fn().mockResolvedValue(0),
+      reconcile: vi.fn().mockResolvedValue(0),
+    };
+    const refunds = { runOnce: vi.fn().mockResolvedValue(0) };
     const intents = { recoverPending: vi.fn().mockResolvedValue(undefined) };
     const events = {
       recoveryCounts: vi.fn().mockResolvedValue({ rejectedStripeEvents: 0 }),
     };
     const worker = new PaymentRecoveryWorker(
       webhooks as unknown as ChargeWebhookService,
+      refundWebhooks as unknown as RefundWebhookService,
+      refunds as unknown as RefundExecutionWorker,
       intents as unknown as PaymentIntentService,
       events as unknown as StripeEventRepository,
       { whenReady } as SchemaReadinessGate,

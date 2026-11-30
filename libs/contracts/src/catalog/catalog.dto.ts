@@ -126,6 +126,8 @@ export interface TripResult {
   availableSeats: number;
   soldOut: boolean;
   fare: Money;
+  departureDelayMinutes?: number;
+  arrivalDelayMinutes?: number;
 }
 
 export interface EmptyResult {
@@ -184,6 +186,8 @@ export interface TripStop {
   departure?: CivilDateTime;
   boarding: boolean;
   alighting: boolean;
+  arrivalDelayMinutes?: number;
+  departureDelayMinutes?: number;
 }
 
 export interface TripStopsResponse {

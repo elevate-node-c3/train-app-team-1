@@ -112,6 +112,8 @@ function toStatic(row: TripSearchRow): CachedStaticTrip {
     destinationNameAr: row.destinationNameAr,
     originDepartureMillis: row.originDepartureAt.getTime(),
     destinationArrivalMillis: row.destinationArrivalAt.getTime(),
+    departureDelayMinutes: row.originDepartureDelayMinutes,
+    arrivalDelayMinutes: row.destinationArrivalDelayMinutes,
     durationMinutes: durationMinutesBetween(
       row.originDepartureAt,
       row.destinationArrivalAt,

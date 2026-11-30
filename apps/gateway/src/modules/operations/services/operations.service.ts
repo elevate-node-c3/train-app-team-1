@@ -1,10 +1,16 @@
 import { Injectable } from '@nestjs/common';
-import type { CivilDateTime } from '@app/contracts';
+import type {
+  CancelTripResponse,
+  CivilDateTime,
+  DelayTripResponse,
+  TripCancellationProgressResponse,
+} from '@app/contracts';
 
-import type { ChangeFareDto } from './dto/change-fare.dto.js';
-import type { ListAuditQueryDto } from './dto/list-audit.dto.js';
-import type { PublishTimetableDto } from './dto/publish-timetable.dto.js';
-import { OperationsGrpcClientService } from './operations.grpc.client.js';
+import type { ChangeFareDto } from '../dto/change-fare.dto.js';
+import type { ListAuditQueryDto } from '../dto/list-audit.dto.js';
+import type { PublishTimetableDto } from '../dto/publish-timetable.dto.js';
+import type { CancelTripDto, DelayTripDto } from '../dto/trip-disruption.dto.js';
+import { OperationsGrpcClientService } from '../operations.grpc.client.js';
 
 /** Match catalog's default audit page size. */
 const DEFAULT_AUDIT_LIST_LIMIT = 50;
@@ -141,5 +147,52 @@ export class OperationsService {
         ? {}
         : { nextCursor: response.nextCursor }),
     };
+  }
+
+  async cancelTrip(
+    dto: CancelTripDto,
+    idempotencyKey?: string,
+  ): Promise<CancelTripResponse> {
+    return this.operations.cancelTrip(
+      {
+        ...(dto.tripId === undefined ? {} : { tripId: dto.tripId }),
+        ...(dto.trainNumber === undefined
+          ? {}
+          : { trainNumber: dto.trainNumber }),
+        ...(dto.serviceDate === undefined
+          ? {}
+          : { serviceDate: dto.serviceDate }),
+        reason: dto.reason,
+      },
+      idempotencyKey,
+    );
+  }
+
+  async getTripCancellation(query: {
+    tripId?: string;
+    cancellationId?: string;
+  }): Promise<TripCancellationProgressResponse> {
+    return this.operations.getTripCancellation(query);
+  }
+
+  async delayTrip(
+    dto: DelayTripDto,
+    idempotencyKey?: string,
+  ): Promise<DelayTripResponse> {
+    return this.operations.delayTrip(
+      {
+        ...(dto.tripId === undefined ? {} : { tripId: dto.tripId }),
+        ...(dto.trainNumber === undefined
+          ? {}
+          : { trainNumber: dto.trainNumber }),
+        ...(dto.serviceDate === undefined
+          ? {}
+          : { serviceDate: dto.serviceDate }),
+        fromStationId: dto.fromStationId,
+        delayMinutes: dto.delayMinutes,
+        ...(dto.reason === undefined ? {} : { reason: dto.reason }),
+      },
+      idempotencyKey,
+    );
   }
 }

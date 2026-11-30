@@ -14,10 +14,12 @@ export interface TripSearchRow {
   originNameEn: string;
   originNameAr: string;
   originDepartureAt: Date;
+  originDepartureDelayMinutes: number;
   destinationStationId: string;
   destinationNameEn: string;
   destinationNameAr: string;
   destinationArrivalAt: Date;
+  destinationArrivalDelayMinutes: number;
   travelClassNameEn: string;
   travelClassNameAr: string;
   /** Stops strictly between the two endpoints. */
@@ -53,6 +55,8 @@ export interface TripStopRow {
   arrivalAt: Date | null;
   /** Null at the trip's last stop, which nothing departs from. */
   departureAt: Date | null;
+  arrivalDelayMinutes: number;
+  departureDelayMinutes: number;
 }
 
 export interface RouteServedProbe {

@@ -35,8 +35,7 @@ export function quoteCancellation(
     code: ErrorCode.CANCELLATION_WINDOW_CLOSED,
   };
 
-  // Cancellation and long delays win regardless of the clock.
-  if (input.tripCancelled || input.delayMinutes >= 60) {
+  if (input.tripCancelled) {
     return allowed('FULL', input.farePiastres);
   }
 
@@ -47,6 +46,9 @@ export function quoteCancellation(
     input.delayMinutes * 60_000;
 
   if (msUntilBoarding <= 0) return refused;
+  if (input.delayMinutes >= 60) {
+    return allowed('FULL', input.farePiastres);
+  }
   if (msUntilBoarding >= 24 * HOUR_MS) {
     return allowed('FULL', input.farePiastres);
   }

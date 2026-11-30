@@ -8,6 +8,7 @@ import type {
   CancelChargeRequest,
   CancelChargeResponse,
   GetHoldRequest,
+  GetTripOperationalStateRequest,
   HoldSnapshot,
   QuoteBookingRequest,
   QuoteBookingResponse,
@@ -17,6 +18,7 @@ import type {
   SettlementSnapshot,
   StartChargeRequest,
   StartChargeResponse,
+  TripOperationalStateResponse,
 } from '@app/contracts';
 import {
   CATALOG_FLOW_CLIENT,
@@ -49,6 +51,30 @@ export class FlowGrpcClientsService {
         this.catalog.quoteBooking(request, metadata, { deadline }),
       correlationId,
     );
+  }
+
+  getTripOperationalState(
+    request: GetTripOperationalStateRequest,
+    correlationId?: string,
+  ): Promise<TripOperationalStateResponse> {
+    return this.call(
+      (metadata, deadline) =>
+        this.catalog.getTripOperationalState(request, metadata, { deadline }),
+      correlationId,
+      800,
+    );
+  }
+
+  async isTripCancelled(
+    tripId: string,
+    correlationId?: string,
+  ): Promise<boolean> {
+    try {
+      const state = await this.getTripOperationalState({ tripId }, correlationId);
+      return state.status === 'cancelled';
+    } catch {
+      return false;
+    }
   }
 
   startCharge(
@@ -109,14 +135,15 @@ export class FlowGrpcClientsService {
   private call<T>(
     invoke: (metadata: Metadata, deadline: number) => Observable<T>,
     callerCorrelationId?: string,
+    timeoutMs: number = FLOW_GRPC_DEADLINE_MS,
   ): Promise<T> {
     const metadata = new GrpcMetadata();
     const correlationId =
       callerCorrelationId ?? this.cls.get<string>(CORRELATION_ID_KEY);
     if (correlationId) metadata.set(CORRELATION_ID_HEADER, correlationId);
-    const deadline = Date.now() + FLOW_GRPC_DEADLINE_MS;
+    const deadline = Date.now() + timeoutMs;
     return firstValueFrom(
-      invoke(metadata, deadline).pipe(timeout(FLOW_GRPC_DEADLINE_MS + 100)),
+      invoke(metadata, deadline).pipe(timeout(timeoutMs + 100)),
     );
   }
 }

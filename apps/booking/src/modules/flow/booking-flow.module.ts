@@ -34,22 +34,29 @@ import {
 import { BookingDraftModule } from '../draft/booking-draft.module.js';
 import { BookingDraftEntity } from '../draft/entities/booking-draft.entity.js';
 import { TicketEntity } from './entities/ticket.entity.js';
-import { BookingFlowGrpcController } from './booking-flow.grpc.controller.js';
-import { BookingFlowRepository } from './booking-flow.repository.js';
+import { BookingFlowGrpcController } from './controllers/booking-flow.grpc.controller.js';
+import { BookingFlowRepository } from './repositories/booking-flow.repository.js';
 import { BookingConfirmationService } from './services/booking-confirmation.service.js';
 import { TicketCancellationRepository } from './services/ticket-cancellation.repository.js';
 import { TicketCancellationService } from './services/ticket-cancellation.service.js';
 import { TicketIssuerService } from './services/ticket-issuer.service.js';
-import { TicketCancellationGrpcController } from './ticket-cancellation.grpc.controller.js';
+import { TicketCancellationGrpcController } from './controllers/ticket-cancellation.grpc.controller.js';
 import { TicketsModule } from '../tickets/tickets.module.js';
 import {
   PaymentSucceededConsumer,
   createPaymentSucceededSubscriptions,
-} from './payment-succeeded.consumer.js';
+} from './consumers/payment-succeeded.consumer.js';
 import {
   RefundOutcomeConsumer,
   createRefundOutcomeSubscriptions,
-} from './refund-outcome.consumer.js';
+} from './consumers/refund-outcome.consumer.js';
+import {
+  TripDisruptionConsumer,
+  createBookingDisruptionSubscriptions,
+} from './consumers/trip-disruption.consumer.js';
+import { TripDisruptionRepository } from './repositories/trip-disruption.repository.js';
+import { TripDisruptionService } from './services/trip-disruption.service.js';
+import { TripDisruptionWorker } from './trip-disruption.worker.js';
 import { BookingFlowService } from './services/booking-flow.service.js';
 import { BookingFlowWorker } from './booking-flow.worker.js';
 import {
@@ -133,8 +140,12 @@ export function paymentGrpcUrl(): string {
     TicketIssuerService,
     FlowGrpcClientsService,
     BookingFlowWorker,
+    TripDisruptionRepository,
+    TripDisruptionService,
+    TripDisruptionWorker,
     PaymentSucceededConsumer,
     RefundOutcomeConsumer,
+    TripDisruptionConsumer,
     TypeOrmProcessedEventStore,
     { provide: PROCESSED_EVENT_STORE, useExisting: TypeOrmProcessedEventStore },
     {
@@ -142,11 +153,17 @@ export function paymentGrpcUrl(): string {
       useFactory: (
         ps: PaymentSucceededConsumer,
         ro: RefundOutcomeConsumer,
+        td: TripDisruptionConsumer,
       ) => [
         ...createPaymentSucceededSubscriptions(ps),
         ...createRefundOutcomeSubscriptions(ro),
+        ...createBookingDisruptionSubscriptions(td),
       ],
-      inject: [PaymentSucceededConsumer, RefundOutcomeConsumer],
+      inject: [
+        PaymentSucceededConsumer,
+        RefundOutcomeConsumer,
+        TripDisruptionConsumer,
+      ],
     },
     MessageRepublisher,
     EventFailureRouter,

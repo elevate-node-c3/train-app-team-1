@@ -10,8 +10,8 @@ import type {
   CompensationStatus,
 } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
-import { PaymentSucceededConsumer } from '../../apps/booking/src/modules/flow/payment-succeeded.consumer.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
+import { PaymentSucceededConsumer } from '../../apps/booking/src/modules/flow/consumers/payment-succeeded.consumer.js';
 import {
   bookingDataSource,
   closeBookingDataSource,

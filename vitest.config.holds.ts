@@ -71,6 +71,7 @@ export default defineConfig({
       'test/integration/payment-processed-event-migration.int-spec.ts',
       'test/integration/payment-charge-webhook.int-spec.ts',
       'test/integration/payment-intent.service.int-spec.ts',
+      'test/integration/trip-disruption-fanout.int-spec.ts',
     ],
     exclude: ['**/node_modules/**', '**/dist/**', '**/.kilo/**'],
     fileParallelism: false,

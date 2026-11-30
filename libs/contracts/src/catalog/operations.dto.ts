@@ -55,3 +55,94 @@ export interface PublishTimetableResult {
   /** Dated trips the new version no longer runs. */
   withdrawn: number;
 }
+
+export interface CancelTripRequest {
+  tripId?: string;
+  trainNumber?: number;
+  serviceDate?: string;
+  reason: string;
+}
+
+export interface TripCancellationProgress {
+  cancellationId: string;
+  tripId: string;
+  status: string;
+  totalTickets?: number;
+  totalBookings?: number;
+  voidedTickets: number;
+  refundedCount: number;
+  pendingCount: number;
+  failedCount: number;
+  notifiedBookings: number;
+  totalAffectedBookings?: number;
+  seatsClosed: boolean;
+  finished: boolean;
+  reason: string;
+  cancelledAt: string;
+  finishedAt?: string;
+}
+
+export interface CancelTripResponse {
+  cancellationId: string;
+  tripId: string;
+  trainNumber: number;
+  serviceDate: string;
+  reason: string;
+  alreadyCancelled: boolean;
+  progress: TripCancellationProgress;
+}
+
+export interface GetTripCancellationRequest {
+  tripId?: string;
+  cancellationId?: string;
+}
+
+export interface TripCancellationProgressResponse {
+  progress: TripCancellationProgress;
+}
+
+export interface DelayTripRequest {
+  tripId?: string;
+  trainNumber?: number;
+  serviceDate?: string;
+  fromStationId: string;
+  delayMinutes: number;
+  reason?: string;
+}
+
+export interface DelayedTripStopInfo {
+  stationId: string;
+  name: { en: string; ar: string };
+  position: number;
+  scheduledArrival?: import('./catalog.dto.js').CivilDateTime;
+  scheduledDeparture?: import('./catalog.dto.js').CivilDateTime;
+  effectiveArrival?: import('./catalog.dto.js').CivilDateTime;
+  effectiveDeparture?: import('./catalog.dto.js').CivilDateTime;
+  arrivalDelayMinutes: number;
+  departureDelayMinutes: number;
+}
+
+export interface DelayTripResponse {
+  delayId: string;
+  auditId: string;
+  tripId: string;
+  trainNumber: number;
+  serviceDate: string;
+  delaySequence: number;
+  fromStationId: string;
+  appliedDelayMinutes: number;
+  cumulativeDelayAtStopMinutes: number;
+  stops: DelayedTripStopInfo[];
+}
+
+export interface GetTripOperationalStateRequest {
+  tripId: string;
+}
+
+export interface TripOperationalStateResponse {
+  tripId: string;
+  status: string;
+  cancellationId?: string;
+  cancelledAt?: string;
+  delaySequence: number;
+}

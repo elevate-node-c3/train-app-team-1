@@ -16,16 +16,16 @@ import {
 import { downstreamGrpcUrlsFromEnv } from '../../config/grpc-settings.js';
 import { OperationsController } from './operations.controller.js';
 import { OperationsGrpcClientService } from './operations.grpc.client.js';
-import { OperationsService } from './operations.service.js';
+import { OperationsService } from './services/operations.service.js';
 import { RefundOperationsGrpcClientService } from './refund-operations.grpc.client.js';
-import { RefundOperationsService } from './refund-operations.service.js';
+import { RefundOperationsService } from './services/refund-operations.service.js';
 import {
   OPERATIONS_GRPC_CLIENT,
   type OperationsGrpcClient,
-} from './operations.types.js';
+} from './types/operations.types.js';
 import {
   PAYMENT_OPERATIONS_GRPC_CLIENT,
-} from './refund-operations.types.js';
+} from './types/refund-operations.types.js';
 
 const OPERATIONS_CLIENT = 'OPERATIONS_GRPC';
 

@@ -4,23 +4,32 @@ import {
   createGrpcValidationPipe,
   GrpcCorrelationInterceptor,
 } from '@app/common';
-import { BOOKING_SERVICE_NAME, type BookingResponse } from '@app/contracts';
+import {
+  BOOKING_SERVICE_NAME,
+  type BookingResponse,
+  type GetTripCancellationProgressRequest,
+  type GetTripCancellationProgressResponse,
+} from '@app/contracts';
 
 import {
   ContinueBookingRequestDto,
   ContinueToPaymentRequestDto,
   SubmitBookingRequestDto,
-} from './dto/booking-flow-request.dto.js';
+} from '../dto/booking-flow-request.dto.js';
 
-import { BookingFlowService } from './services/booking-flow.service.js';
-import { toRpcException } from './to-rpc-exception.js';
+import { BookingFlowService } from '../services/booking-flow.service.js';
+import { TripDisruptionService } from '../services/trip-disruption.service.js';
+import { toRpcException } from '../to-rpc-exception.js';
 
 /** Transport only: every refusal becomes a status in one place. */
 @Controller()
 @UseInterceptors(GrpcCorrelationInterceptor)
 @UsePipes(createGrpcValidationPipe())
 export class BookingFlowGrpcController {
-  constructor(private readonly flow: BookingFlowService) {}
+  constructor(
+    private readonly flow: BookingFlowService,
+    private readonly disruption: TripDisruptionService,
+  ) {}
 
   @GrpcMethod(BOOKING_SERVICE_NAME, 'SubmitBooking')
   async submitBooking(
@@ -72,6 +81,17 @@ export class BookingFlowGrpcController {
   ): Promise<BookingResponse> {
     try {
       return await this.flow.get(request);
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(BOOKING_SERVICE_NAME, 'GetTripCancellationProgress')
+  async getTripCancellationProgress(
+    request: GetTripCancellationProgressRequest,
+  ): Promise<GetTripCancellationProgressResponse> {
+    try {
+      return await this.disruption.getCancellationProgress(request);
     } catch (error: unknown) {
       throw toRpcException(error);
     }

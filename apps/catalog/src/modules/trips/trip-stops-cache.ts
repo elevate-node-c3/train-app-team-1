@@ -21,6 +21,8 @@ export interface CachedTripStop {
   arrivalMillis: number | null;
   /** Null at the alighting stop. */
   departureMillis: number | null;
+  arrivalDelayMinutes?: number;
+  departureDelayMinutes?: number;
 }
 
 /** `catalog:trip-stops:v1:<tripId>:<from>:<to>` */
@@ -72,6 +74,10 @@ export function isCachedTripStop(value: unknown): value is CachedTripStop {
   for (const field of ['arrivalMillis', 'departureMillis'] as const) {
     const time = candidate[field];
     if (time !== null && typeof time !== 'number') return false;
+  }
+  for (const field of ['arrivalDelayMinutes', 'departureDelayMinutes'] as const) {
+    const delay = candidate[field];
+    if (delay !== undefined && typeof delay !== 'number') return false;
   }
 
   return true;

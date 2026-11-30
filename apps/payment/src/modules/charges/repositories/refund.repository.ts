@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import type { Repository } from 'typeorm';
+import type { RefundSource } from '@app/contracts';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import { RefundEntity } from '../entities/refund.entity.js';
@@ -23,6 +24,7 @@ export class RefundRepository {
       accountId: string;
       amountPiastres: number;
       requestKey: string;
+      source?: RefundSource;
     },
   ): Promise<RefundEntity | null> {
     const em = entityManagerOf(ctx);
@@ -51,6 +53,7 @@ export class RefundRepository {
       amountPiastres: input.amountPiastres,
       status: 'pending',
       requestKey: input.requestKey,
+      source: input.source ?? 'ticket_cancellation',
       currentAttemptId: null,
       retryable: false,
       refundedAtCairoDate: null,
@@ -73,6 +76,7 @@ export class RefundRepository {
       failureCode: string;
       failureMessage: string;
       retryable: boolean;
+      source?: RefundSource;
     },
   ): Promise<RefundEntity> {
     const em = entityManagerOf(ctx);
@@ -86,6 +90,7 @@ export class RefundRepository {
       amountPiastres: input.amountPiastres,
       status: 'failed',
       requestKey: input.requestKey,
+      source: input.source ?? 'ticket_cancellation',
       currentAttemptId: null,
       failureCode: input.failureCode,
       failureMessage: input.failureMessage,

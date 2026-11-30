@@ -78,6 +78,16 @@ export function inventoryGrpcUrl(): string {
   );
 }
 
+const BOOKING_GRPC_URL_ENV_VAR = 'BOOKING_GRPC_URL';
+const DEFAULT_BOOKING_GRPC_URL = 'booking:50051';
+
+/** Booking's gRPC URL; a blank value falls back to the default. */
+export function bookingGrpcUrl(): string {
+  return (
+    nonEmpty(process.env[BOOKING_GRPC_URL_ENV_VAR]) ?? DEFAULT_BOOKING_GRPC_URL
+  );
+}
+
 function nonEmpty(value: string | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();

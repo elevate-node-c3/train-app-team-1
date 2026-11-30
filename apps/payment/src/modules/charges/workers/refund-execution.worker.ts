@@ -8,6 +8,7 @@ import {
   StripeRefundRejectedError,
   StripeService,
 } from '../../cards/services/stripe.service.js';
+import { StripeRateLimitedError } from '../../cards/stripe-rate-limiter.js';
 import { RefundRepository } from '../repositories/refund.repository.js';
 import { RefundAttemptRepository } from '../repositories/refund-attempt.repository.js';
 import { PaymentChargeRepository } from '../repositories/payment-charge.repository.js';
@@ -55,10 +56,10 @@ export class RefundExecutionWorker {
       // Decide whether to call Stripe.
       let stripeResult: { stripeRefundId: string; status: string } | null = null;
       let ambiguous = false;
+      let rateLimitedError: StripeRateLimitedError | null = null;
       let definitiveFailure: { code: string; message: string; retryable: boolean } | null = null;
 
-      if (isFirstDispatch) {
-        // First dispatch or safe replay within window: call Stripe outside tx.
+      if (isFirstDispatch || withinWindow) {
         if (charge.stripePaymentIntentId && withinWindow) {
           try {
             stripeResult = await this.stripe.createRefund({
@@ -80,36 +81,8 @@ export class RefundExecutionWorker {
                 message: error.failureMessage,
                 retryable: error.retryable,
               };
-            } else {
-              ambiguous = true;
-            }
-          }
-        } else {
-          ambiguous = true;
-        }
-      } else if (withinWindow) {
-        // Safe replay: same key, same params.
-        if (charge.stripePaymentIntentId) {
-          try {
-            stripeResult = await this.stripe.createRefund({
-              paymentIntentId: charge.stripePaymentIntentId,
-              amountPiastres: refund.amountPiastres,
-              idempotencyKey: attempt.stripeIdempotencyKey,
-              metadata: {
-                refund_id: refund.id,
-                attempt_id: attempt.id,
-                booking_reference: refund.bookingReference,
-                scope: refund.scope,
-                ticket_id: refund.ticketId,
-              },
-            });
-          } catch (error: unknown) {
-            if (error instanceof StripeRefundRejectedError) {
-              definitiveFailure = {
-                code: error.failureCode,
-                message: error.failureMessage,
-                retryable: error.retryable,
-              };
+            } else if (error instanceof StripeRateLimitedError) {
+              rateLimitedError = error;
             } else {
               ambiguous = true;
             }
@@ -168,6 +141,7 @@ export class RefundExecutionWorker {
                   attemptId: attempt.id,
                   attemptNumber: attempt.attemptNumber,
                   scope: refund.scope,
+                  source: refund.source,
                   ticketId: refund.ticketId,
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
@@ -179,6 +153,25 @@ export class RefundExecutionWorker {
               }),
             );
           }
+        });
+      } else if (rateLimitedError) {
+        const expMs = Math.min(
+          30_000,
+          Math.max(
+            rateLimitedError.retryAfterMs,
+            500 * 2 ** Math.min(attempt.attemptCount, 6),
+          ),
+        );
+        const jitterMs = Math.floor(Math.random() * 500);
+        await this.unitOfWork.withTransaction(async (ctx) => {
+          await this.attempts.requeueAmbiguous(
+            ctx,
+            attempt.id,
+            'stripe_rate_limited',
+            rateLimitedError!.message,
+            new Date(Date.now() + expMs + jitterMs),
+            'refund-worker',
+          );
         });
       } else if (ambiguous) {
         await this.unitOfWork.withTransaction(async (ctx) => {

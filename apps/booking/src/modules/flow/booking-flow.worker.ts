@@ -6,7 +6,7 @@ import {
   type OnModuleInit,
 } from '@nestjs/common';
 
-import { BookingFlowRepository } from './booking-flow.repository.js';
+import { BookingFlowRepository } from './repositories/booking-flow.repository.js';
 import { BookingConfirmationService } from './services/booking-confirmation.service.js';
 import { BookingFlowService } from './services/booking-flow.service.js';
 

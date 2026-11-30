@@ -7,6 +7,7 @@ import {
   PrimaryColumn,
   UpdateDateColumn,
 } from 'typeorm';
+import type { RefundSource } from '@app/contracts';
 import { PaymentChargeEntity } from './payment-charge.entity.js';
 
 @Entity('refund')
@@ -42,6 +43,9 @@ export class RefundEntity {
 
   @Column({ name: 'request_key', type: 'text', unique: true })
   requestKey!: string;
+
+  @Column({ type: 'varchar', length: 32, default: 'ticket_cancellation' })
+  source!: RefundSource;
 
   @Column({ name: 'current_attempt_id', type: 'uuid', nullable: true })
   currentAttemptId!: string | null;

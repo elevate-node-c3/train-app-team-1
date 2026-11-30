@@ -1,8 +1,9 @@
-import type {
-  BookingConfirmedTicketV1,
-  SharedTicket,
-  TicketActions,
-  TicketCard,
+import {
+  civilDateTimeOf,
+  type BookingConfirmedTicketV1,
+  type SharedTicket,
+  type TicketActions,
+  type TicketCard,
 } from '@app/contracts';
 
 import type {
@@ -33,12 +34,26 @@ export function isIssued(
   );
 }
 
+export function effectiveDepartsAt(ticket: IssuedTicket): Date {
+  const delay = ticket.boardingDelayMinutes ?? 0;
+  return delay > 0
+    ? new Date(ticket.departsAt.getTime() + delay * 60_000)
+    : ticket.departsAt;
+}
+
+export function effectiveArrivesAt(ticket: IssuedTicket): Date {
+  const delay = ticket.alightingDelayMinutes ?? 0;
+  return delay > 0
+    ? new Date(ticket.arrivesAt.getTime() + delay * 60_000)
+    : ticket.arrivesAt;
+}
+
 /**
- * A ticket stays upcoming until the passenger arrives, so a journey in
- * progress -- when the conductor actually checks it -- keeps its QR.
+ * A ticket stays upcoming until the passenger arrives (using delayed arrival
+ * after a delay), so a journey in progress keeps its QR and share link.
  */
 export function isUpcoming(ticket: IssuedTicket, now: Date): boolean {
-  return ticket.status === 'active' && ticket.arrivesAt > now;
+  return ticket.status === 'active' && effectiveArrivesAt(ticket) > now;
 }
 
 /**
@@ -59,7 +74,7 @@ export function allowedActionsOf(
   };
 }
 
-/** Cancellation uses BOOK-4's policy, with no delay or trip cancellation. */
+/** Cancellation uses BOOK-4's policy with the ticket's boarding delay. */
 function canCancel(ticket: IssuedTicket, now: Date): boolean {
   return (
     ticket.status === 'active' &&
@@ -67,7 +82,7 @@ function canCancel(ticket: IssuedTicket, now: Date): boolean {
       departsAt: ticket.departsAt,
       now,
       farePiastres: ticket.snapshot.farePiastres,
-      delayMinutes: 0,
+      delayMinutes: ticket.boardingDelayMinutes ?? 0,
       tripCancelled: false,
     }).allowed
   );
@@ -100,6 +115,8 @@ function refundProjection(ticket: IssuedTicket): {
 
 export function toTicketCard(ticket: IssuedTicket, now: Date): TicketCard {
   const { snapshot } = ticket;
+  const boardingDelayMinutes = ticket.boardingDelayMinutes ?? 0;
+  const alightingDelayMinutes = ticket.alightingDelayMinutes ?? 0;
   return {
     ticketId: ticket.id,
     ticketNumber: ticket.ticketNumber,
@@ -120,12 +137,23 @@ export function toTicketCard(ticket: IssuedTicket, now: Date): TicketCard {
     statusReason: ticket.statusReason ?? '',
     ...refundProjection(ticket),
     allowedActions: allowedActionsOf(ticket, now),
+    boardingDelayMinutes,
+    alightingDelayMinutes,
+    ...(boardingDelayMinutes > 0
+      ? { effectiveBoardingAt: civilDateTimeOf(effectiveDepartsAt(ticket)) }
+      : {}),
+    ...(alightingDelayMinutes > 0
+      ? { effectiveAlightingAt: civilDateTimeOf(effectiveArrivesAt(ticket)) }
+      : {}),
   };
 }
 
 /** Read-only: no National ID, no booking identifiers, no actions. */
 export function toSharedTicket(ticket: IssuedTicket): SharedTicket {
   const { snapshot } = ticket;
+  const boardingDelayMinutes = ticket.boardingDelayMinutes ?? 0;
+  const alightingDelayMinutes = ticket.alightingDelayMinutes ?? 0;
+  const isDelayed = boardingDelayMinutes > 0 || alightingDelayMinutes > 0;
   return {
     ticketNumber: ticket.ticketNumber,
     passengerName: snapshot.passengerName,
@@ -137,7 +165,15 @@ export function toSharedTicket(ticket: IssuedTicket): SharedTicket {
     boarding: snapshot.boarding,
     alighting: snapshot.alighting,
     durationMinutes: snapshot.durationMinutes,
-    expiresAt: ticket.arrivesAt.toISOString(),
+    expiresAt: effectiveArrivesAt(ticket).toISOString(),
+    ...(isDelayed
+      ? {
+          boardingDelayMinutes,
+          alightingDelayMinutes,
+          effectiveBoardingAt: civilDateTimeOf(effectiveDepartsAt(ticket)),
+          effectiveAlightingAt: civilDateTimeOf(effectiveArrivesAt(ticket)),
+        }
+      : {}),
   };
 }
 

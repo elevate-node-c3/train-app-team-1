@@ -4,7 +4,9 @@ import {
   ErrorCode,
   type RefundChargeRequest,
   type RefundChargeResponse,
+  type RefundSource,
   type TicketCancelledPayloadV1,
+  type TripCancellationBookingVoidedPayloadV1,
 } from '@app/contracts';
 import { OUTBOX, type OutboxPort } from '@app/messaging';
 import { Inject } from '@nestjs/common';
@@ -30,13 +32,77 @@ export class RefundService {
     payload: TicketCancelledPayloadV1,
     correlationId: string,
   ): Promise<'handled' | 'skipped'> {
+    return this.intakeSingleTicketRefund(
+      {
+        paymentReference: payload.paymentReference,
+        bookingReference: payload.bookingReference,
+        ticketId: payload.ticketId,
+        accountId: payload.accountId,
+        amountPiastres: payload.refundPiastres,
+        source: 'ticket_cancellation',
+      },
+      correlationId,
+    );
+  }
+
+  async intakeTripCancellationBookingVoided(
+    payload: TripCancellationBookingVoidedPayloadV1,
+    correlationId: string,
+  ): Promise<'handled' | 'skipped'> {
+    if (payload.tickets.length === 0) return 'handled';
+
+    const charge = payload.paymentReference
+      ? await this.charges.findByReference(
+          payload.paymentReference,
+          payload.bookingReference,
+        )
+      : await this.charges.findByBookingOrKey(payload.bookingReference, '');
+    if (!charge) return 'skipped';
+
+    return this.unitOfWork.withTransaction(async (ctx) => {
+      const locked = await this.charges.findByReference(
+        charge.id,
+        charge.bookingReference,
+        ctx,
+      );
+      if (!locked) return 'skipped';
+
+      for (const ticket of payload.tickets) {
+        await this.intakeTicketUnderLockedCharge(
+          ctx,
+          locked.id,
+          {
+            bookingReference: payload.bookingReference,
+            ticketId: ticket.ticketId,
+            accountId: payload.accountId,
+            amountPiastres: ticket.refundPiastres,
+            source: 'trip_cancellation',
+          },
+          correlationId,
+        );
+      }
+      return 'handled';
+    });
+  }
+
+  private async intakeSingleTicketRefund(
+    input: {
+      paymentReference: string;
+      bookingReference: string;
+      ticketId: string;
+      accountId: string;
+      amountPiastres: number;
+      source: RefundSource;
+    },
+    correlationId: string,
+  ): Promise<'handled' | 'skipped'> {
     const charge = await this.charges.findByReference(
-      payload.paymentReference,
-      payload.bookingReference,
+      input.paymentReference,
+      input.bookingReference,
     );
     if (!charge) return 'skipped';
 
-    const requestKey = `ticket:${payload.ticketId}:refund`;
+    const requestKey = `ticket:${input.ticketId}:refund`;
 
     return this.unitOfWork.withTransaction(async (ctx) => {
       const existing = await this.refunds.findByRequestKey(requestKey);
@@ -50,71 +116,98 @@ export class RefundService {
       );
       if (!locked) return 'skipped';
 
-      // Re-check after lock.
-      const existingAfter = await this.refunds.findByRequestKey(requestKey);
-      if (existingAfter) return 'handled';
-
-      const inserted = await this.refunds.tryInsert(ctx, {
-        id: uuid(),
-        chargeId: charge.id,
-        bookingReference: payload.bookingReference,
-        scope: 'ticket',
-        ticketId: payload.ticketId,
-        accountId: payload.accountId,
-        amountPiastres: payload.refundPiastres,
-        requestKey,
-      });
-
-      if (!inserted) {
-        // Over-refund: durable failed refund + event.
-        const failed = await this.refunds.insertFailed(ctx, {
-          id: uuid(),
-          chargeId: charge.id,
-          bookingReference: payload.bookingReference,
-          scope: 'ticket',
-          ticketId: payload.ticketId,
-          accountId: payload.accountId,
-          amountPiastres: payload.refundPiastres,
-          requestKey,
-          failureCode: 'REFUND_LIMIT_EXCEEDED',
-          failureMessage: 'This refund would exceed the amount charged',
-          retryable: false,
-        });
-        await this.outbox.append(
-          ctx,
-          buildRefundFailed({
-            eventId: uuid(),
-            correlationId,
-            occurredAt: new Date(),
-            payload: {
-              refundId: failed.id,
-              attemptId: null,
-              attemptNumber: 0,
-              scope: 'ticket',
-              ticketId: payload.ticketId,
-              bookingReference: payload.bookingReference,
-              accountId: payload.accountId,
-              amountPiastres: payload.refundPiastres,
-              failureCode: 'REFUND_LIMIT_EXCEEDED',
-              failureMessage: 'This refund would exceed the amount charged',
-              retryable: false,
-            },
-          }),
-        );
-        return 'handled';
-      }
-
-      // Insert queued attempt.
-      const attemptId = uuid();
-      await this.attempts.insertQueued(ctx, {
-        id: attemptId,
-        refundId: inserted.id,
-        attemptNumber: 1,
-        stripeIdempotencyKey: `${requestKey}:1`,
-      });
-      await this.refunds.setCurrentAttempt(ctx, inserted.id, attemptId);
+      await this.intakeTicketUnderLockedCharge(
+        ctx,
+        locked.id,
+        input,
+        correlationId,
+      );
       return 'handled';
     });
+  }
+
+  private async intakeTicketUnderLockedCharge(
+    ctx: Parameters<UnitOfWorkPort['withTransaction']>[0] extends (
+      ctx: infer C,
+    ) => unknown
+      ? C
+      : never,
+    chargeId: string,
+    input: {
+      bookingReference: string;
+      ticketId: string;
+      accountId: string;
+      amountPiastres: number;
+      source: RefundSource;
+    },
+    correlationId: string,
+  ): Promise<void> {
+    const requestKey = `ticket:${input.ticketId}:refund`;
+    const existingAfter = await this.refunds.findByRequestKey(requestKey);
+    if (existingAfter) return;
+
+    const inserted = await this.refunds.tryInsert(ctx, {
+      id: uuid(),
+      chargeId,
+      bookingReference: input.bookingReference,
+      scope: 'ticket',
+      ticketId: input.ticketId,
+      accountId: input.accountId,
+      amountPiastres: input.amountPiastres,
+      requestKey,
+      source: input.source,
+    });
+
+    if (!inserted) {
+      // Over-refund: durable failed refund + event.
+      const failed = await this.refunds.insertFailed(ctx, {
+        id: uuid(),
+        chargeId,
+        bookingReference: input.bookingReference,
+        scope: 'ticket',
+        ticketId: input.ticketId,
+        accountId: input.accountId,
+        amountPiastres: input.amountPiastres,
+        requestKey,
+        failureCode: 'REFUND_LIMIT_EXCEEDED',
+        failureMessage: 'This refund would exceed the amount charged',
+        retryable: false,
+        source: input.source,
+      });
+      await this.outbox.append(
+        ctx,
+        buildRefundFailed({
+          eventId: uuid(),
+          correlationId,
+          occurredAt: new Date(),
+          payload: {
+            refundId: failed.id,
+            attemptId: null,
+            attemptNumber: 0,
+            scope: 'ticket',
+            source: input.source,
+            ticketId: input.ticketId,
+            bookingReference: input.bookingReference,
+            accountId: input.accountId,
+            amountPiastres: input.amountPiastres,
+            failureCode: 'REFUND_LIMIT_EXCEEDED',
+            failureMessage: 'This refund would exceed the amount charged',
+            retryable: false,
+          },
+        }),
+      );
+      return;
+    }
+
+    // Insert queued attempt.
+    const attemptId = uuid();
+    await this.attempts.insertQueued(ctx, {
+      id: attemptId,
+      refundId: inserted.id,
+      attemptNumber: 1,
+      stripeIdempotencyKey: `${requestKey}:1`,
+    });
+    await this.refunds.setCurrentAttempt(ctx, inserted.id, attemptId);
   }
 
   async refundCharge(request: RefundChargeRequest): Promise<RefundChargeResponse> {
@@ -234,6 +327,7 @@ export class RefundService {
         accountId: request.accountId,
         amountPiastres: request.amountPiastres,
         requestKey,
+        source: 'booking_refund',
       });
       if (!tryResult) {
         const failed = await this.refunds.insertFailed(ctx, {
@@ -248,6 +342,7 @@ export class RefundService {
           failureCode: 'REFUND_LIMIT_EXCEEDED',
           failureMessage: 'This refund would exceed the amount charged',
           retryable: false,
+          source: 'booking_refund',
         });
         await this.outbox.append(
           ctx,
@@ -260,6 +355,7 @@ export class RefundService {
               attemptId: null,
               attemptNumber: 0,
               scope: 'booking',
+              source: 'booking_refund',
               ticketId: null,
               bookingReference: request.bookingReference,
               accountId: request.accountId,

@@ -15,12 +15,18 @@ import { ChangeFareDto } from './dto/change-fare.dto.js';
 import { ListAuditQueryDto } from './dto/list-audit.dto.js';
 import { PublishTimetableDto } from './dto/publish-timetable.dto.js';
 import {
+  CancelTripDto,
+  CancellationIdParamDto,
+  DelayTripDto,
+  TripIdParamDto,
+} from './dto/trip-disruption.dto.js';
+import {
   OperationsService,
   type ChangeFareResult,
   type ListAuditResult,
   type PublishTimetableResult,
-} from './operations.service.js';
-import { RefundOperationsService } from './refund-operations.service.js';
+} from './services/operations.service.js';
+import { RefundOperationsService } from './services/refund-operations.service.js';
 /** Check shape, role, and retry keys; catalog owns business rules. */
 @Controller('operations')
 export class OperationsController {
@@ -59,6 +65,40 @@ export class OperationsController {
   @RequireRole('operator')
   async listAudit(@Query() query: ListAuditQueryDto): Promise<ListAuditResult> {
     return this.operations.listAudit(query);
+  }
+
+  @Post('trips/cancel')
+  @RequireRole('operator')
+  @HttpCode(HttpStatus.ACCEPTED)
+  async cancelTrip(
+    @Body() body: CancelTripDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.operations.cancelTrip(body, idempotencyKey?.trim() || undefined);
+  }
+
+  @Get('trips/:tripId/cancellation')
+  @RequireRole('operator')
+  async getTripCancellationByTrip(@Param() params: TripIdParamDto) {
+    return this.operations.getTripCancellation({ tripId: params.tripId });
+  }
+
+  @Get('cancellations/:cancellationId')
+  @RequireRole('operator')
+  async getTripCancellationById(@Param() params: CancellationIdParamDto) {
+    return this.operations.getTripCancellation({
+      cancellationId: params.cancellationId,
+    });
+  }
+
+  @Post('trips/delay')
+  @RequireRole('operator')
+  @HttpCode(HttpStatus.OK)
+  async delayTrip(
+    @Body() body: DelayTripDto,
+    @Headers('idempotency-key') idempotencyKey?: string,
+  ) {
+    return this.operations.delayTrip(body, idempotencyKey?.trim() || undefined);
   }
 
   @Get('refunds')

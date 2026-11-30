@@ -21,6 +21,7 @@ import {
   RetryRefundRequestDto,
 } from './dto/refund-operations.dto.js';
 import { PaymentDoubleService } from './services/payment-double.service.js';
+import { RefundService } from './services/refund.service.js';
 import { RefundOperationsService } from './operations/refund-operations.service.js';
 
 @Controller()
@@ -29,6 +30,7 @@ import { RefundOperationsService } from './operations/refund-operations.service.
 export class PaymentGrpcController {
   constructor(
     private readonly payment: PaymentDoubleService,
+    private readonly refundService: RefundService,
     private readonly refundOps: RefundOperationsService,
   ) {}
 
@@ -59,7 +61,7 @@ export class PaymentGrpcController {
     request: RefundChargeRequestDto,
   ): Promise<RefundChargeResponse> {
     try {
-      return await this.payment.refund(request);
+      return await this.refundService.refundCharge(request);
     } catch (error: unknown) {
       throw toRpcException(error);
     }

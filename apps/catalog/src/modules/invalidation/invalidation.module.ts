@@ -13,6 +13,12 @@ import {
   STATION_CHANGED_VERSION,
   TIMETABLE_PUBLISHED_EVENT_TYPE,
   TIMETABLE_PUBLISHED_VERSION,
+  TRIP_CANCELLED_EVENT_TYPE,
+  TRIP_CANCELLED_VERSION,
+  TRIP_DELAYED_EVENT_TYPE,
+  TRIP_DELAYED_VERSION,
+  TRIP_SEATS_CLOSED_EVENT_TYPE,
+  TRIP_SEATS_CLOSED_VERSION,
 } from '@app/contracts';
 import { MessagingModule } from '@app/messaging';
 import { EventConsumerService } from '@app/messaging/consumer/event-consumer.service.js';
@@ -46,6 +52,10 @@ export const CATALOG_HOLD_HELD_QUEUE = 'catalog.invalidation.hold-held';
 export const CATALOG_HOLD_RELEASED_QUEUE = 'catalog.invalidation.hold-released';
 export const CATALOG_HOLD_EXPIRED_QUEUE = 'catalog.invalidation.hold-expired';
 export const CATALOG_HOLD_EXTENDED_QUEUE = 'catalog.invalidation.hold-extended';
+export const CATALOG_TRIP_CANCELLED_QUEUE = 'catalog.invalidation.trip-cancelled';
+export const CATALOG_TRIP_DELAYED_QUEUE = 'catalog.invalidation.trip-delayed';
+export const CATALOG_TRIP_SEATS_CLOSED_QUEUE =
+  'catalog.invalidation.trip-seats-closed';
 
 export const CATALOG_INVALIDATION_QUEUES = [
   CATALOG_FARE_CHANGED_QUEUE,
@@ -56,6 +66,9 @@ export const CATALOG_INVALIDATION_QUEUES = [
   CATALOG_HOLD_RELEASED_QUEUE,
   CATALOG_HOLD_EXPIRED_QUEUE,
   CATALOG_HOLD_EXTENDED_QUEUE,
+  CATALOG_TRIP_CANCELLED_QUEUE,
+  CATALOG_TRIP_DELAYED_QUEUE,
+  CATALOG_TRIP_SEATS_CLOSED_QUEUE,
 ] as const;
 
 export function createCatalogInvalidationSubscriptions(
@@ -97,6 +110,27 @@ export function createCatalogInvalidationSubscriptions(
       queueName,
       handler,
     })),
+    {
+      eventType: TRIP_CANCELLED_EVENT_TYPE,
+      version: TRIP_CANCELLED_VERSION,
+      queueName: CATALOG_TRIP_CANCELLED_QUEUE,
+      handler,
+      retryIndefinitely: true,
+    },
+    {
+      eventType: TRIP_DELAYED_EVENT_TYPE,
+      version: TRIP_DELAYED_VERSION,
+      queueName: CATALOG_TRIP_DELAYED_QUEUE,
+      handler,
+      retryIndefinitely: true,
+    },
+    {
+      eventType: TRIP_SEATS_CLOSED_EVENT_TYPE,
+      version: TRIP_SEATS_CLOSED_VERSION,
+      queueName: CATALOG_TRIP_SEATS_CLOSED_QUEUE,
+      handler,
+      retryIndefinitely: true,
+    },
   ];
 }
 

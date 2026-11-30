@@ -21,8 +21,8 @@ import {
 
 import { BookingDraftEntity } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
-import { RefundOutcomeConsumer } from '../../apps/booking/src/modules/flow/refund-outcome.consumer.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
+import { RefundOutcomeConsumer } from '../../apps/booking/src/modules/flow/consumers/refund-outcome.consumer.js';
 import type { FlowGrpcClientsService } from '../../apps/booking/src/modules/flow/services/flow-grpc-clients.service.js';
 import { TicketIssuerService } from '../../apps/booking/src/modules/flow/services/ticket-issuer.service.js';
 import { BookingConfirmationService } from '../../apps/booking/src/modules/flow/services/booking-confirmation.service.js';

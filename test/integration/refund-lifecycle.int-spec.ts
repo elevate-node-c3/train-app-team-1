@@ -48,8 +48,8 @@ import { StripeService } from '../../apps/payment/src/modules/cards/services/str
 
 import { BookingDraftEntity } from '../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
 import { TicketEntity } from '../../apps/booking/src/modules/flow/entities/ticket.entity.js';
-import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/booking-flow.repository.js';
-import { RefundOutcomeConsumer } from '../../apps/booking/src/modules/flow/refund-outcome.consumer.js';
+import { BookingFlowRepository } from '../../apps/booking/src/modules/flow/repositories/booking-flow.repository.js';
+import { RefundOutcomeConsumer } from '../../apps/booking/src/modules/flow/consumers/refund-outcome.consumer.js';
 import { TicketCancellationRepository } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.repository.js';
 import { TicketCancellationService } from '../../apps/booking/src/modules/flow/services/ticket-cancellation.service.js';
 import { BookingConfirmationService } from '../../apps/booking/src/modules/flow/services/booking-confirmation.service.js';

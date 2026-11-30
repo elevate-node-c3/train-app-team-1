@@ -35,8 +35,8 @@ export class RefundWebhookService {
       event.type.startsWith('refund.') || event.type === 'charge.refunded';
     if (!accepted) return 'ignored';
 
-    const payload = { ...(event.data.object as Record<string, unknown>) };
-    delete (payload as any).client_secret;
+    const payload = { ...event.data.object } as Record<string, unknown>;
+    delete payload.client_secret;
     const objectId = (event.data.object as { id: string }).id;
     const inserted = await this.events.record({
       id: event.id,
@@ -104,6 +104,7 @@ export class RefundWebhookService {
                   attemptId: c.attemptId,
                   attemptNumber: attempt.attemptNumber,
                   scope: refund.scope,
+                  source: refund.source,
                   ticketId: refund.ticketId,
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
@@ -126,6 +127,7 @@ export class RefundWebhookService {
                   attemptId: c.attemptId,
                   attemptNumber: attempt.attemptNumber,
                   scope: refund.scope,
+                  source: refund.source,
                   ticketId: refund.ticketId,
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
@@ -290,6 +292,7 @@ export class RefundWebhookService {
               attemptId: attempt.id,
               attemptNumber: attempt.attemptNumber,
               scope: refund.scope,
+              source: refund.source,
               ticketId: refund.ticketId,
               bookingReference: refund.bookingReference,
               accountId: refund.accountId,
@@ -351,6 +354,7 @@ export class RefundWebhookService {
                   attemptId: attempt.id,
                   attemptNumber: attempt.attemptNumber,
                   scope: refund.scope,
+                  source: refund.source,
                   ticketId: refund.ticketId,
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
@@ -384,6 +388,7 @@ export class RefundWebhookService {
               attemptId: attempt.id,
               attemptNumber: attempt.attemptNumber,
               scope: refund.scope,
+              source: refund.source,
               ticketId: refund.ticketId,
               bookingReference: refund.bookingReference,
               accountId: refund.accountId,

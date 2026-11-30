@@ -1,12 +1,12 @@
 import { Controller, Get, Optional } from '@nestjs/common';
-import { BookingFlowRepository } from './modules/flow/booking-flow.repository.js';
+import { BookingFlowService } from './modules/flow/services/booking-flow.service.js';
 
 /** A charge this old without a settlement outcome is worth a human's attention. */
 const CHARGED_WITHOUT_OUTCOME_THRESHOLD_SECONDS = 60;
 
 @Controller('booking')
 export class ServiceInfoController {
-  constructor(@Optional() private readonly repository?: BookingFlowRepository) {}
+  constructor(@Optional() private readonly flow?: BookingFlowService) {}
 
   @Get()
   async getInfo(): Promise<{
@@ -14,8 +14,8 @@ export class ServiceInfoController {
     status: string;
     chargedWithoutOutcome: number;
   }> {
-    const stuck = this.repository
-      ? await this.repository.findChargedWithoutOutcome(
+    const stuck = this.flow
+      ? await this.flow.findChargedWithoutOutcome(
           CHARGED_WITHOUT_OUTCOME_THRESHOLD_SECONDS,
         )
       : [];

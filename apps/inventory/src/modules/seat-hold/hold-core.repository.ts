@@ -128,6 +128,7 @@ interface NowRow {
 
 interface LegFactRow {
   status: string;
+  closedReason: 'cancelled' | 'withdrawn' | null;
   originPosition: number;
   destinationPosition: number;
   originDepartureAt: Date | null;
@@ -471,6 +472,7 @@ export class HoldCoreRepository {
     for (const leg of legs) {
       const rows = (await managerOf(ctx).query(
         `SELECT t.status,
+                t.closed_reason AS "closedReason",
                 o.position AS "originPosition",
                 d.position AS "destinationPosition",
                 o.departure_at AS "originDepartureAt"
@@ -492,6 +494,12 @@ export class HoldCoreRepository {
       }
 
       if (row.status !== 'on_sale') {
+        if (row.closedReason === 'cancelled') {
+          throw new HoldCoreError(
+            ErrorCode.TRIP_CANCELLED,
+            'This trip was cancelled by ENR.',
+          );
+        }
         throw new HoldCoreError(
           ErrorCode.SALES_CLOSED,
           'This trip is not on sale.',

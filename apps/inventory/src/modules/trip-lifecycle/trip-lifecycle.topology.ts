@@ -5,6 +5,8 @@ import {
   BeforeApplicationShutdown,
 } from '@nestjs/common';
 import {
+  TRIP_CANCELLED_EVENT_TYPE,
+  TRIP_DELAYED_EVENT_TYPE,
   TRIP_PUBLISHED_EVENT_TYPE,
   TRIP_WITHDRAWN_EVENT_TYPE,
 } from '@app/contracts';
@@ -21,28 +23,33 @@ export const INVENTORY_TRIP_PUBLISHED_QUEUE =
   'inventory.trip-lifecycle.trip-published';
 export const INVENTORY_TRIP_WITHDRAWN_QUEUE =
   'inventory.trip-lifecycle.trip-withdrawn';
+export const INVENTORY_TRIP_CANCELLED_QUEUE =
+  'inventory.trip-lifecycle.trip-cancelled';
+export const INVENTORY_TRIP_DELAYED_QUEUE =
+  'inventory.trip-lifecycle.trip-delayed';
 
 export const INVENTORY_TRIP_LIFECYCLE_QUEUES = [
   INVENTORY_TRIP_PUBLISHED_QUEUE,
   INVENTORY_TRIP_WITHDRAWN_QUEUE,
+  INVENTORY_TRIP_CANCELLED_QUEUE,
+  INVENTORY_TRIP_DELAYED_QUEUE,
 ] as const;
 
-/**
- * One queue per event type: parseEventEnvelope rejects any delivery whose
- * type differs from its subscription's, so two subscriptions sharing a queue
- * each dead-letter the half that isn't theirs (catalog measured two of eight
- * handled). The old shared `inventory.trip-lifecycle` queue is unreachable by
- * these subscriptions now; `docker compose down -v` clears it since there is
- * no deployed environment to drain.
- */
 const QUEUES_BY_EVENT_TYPE = [
   { queue: INVENTORY_TRIP_PUBLISHED_QUEUE, eventType: TRIP_PUBLISHED_EVENT_TYPE },
   { queue: INVENTORY_TRIP_WITHDRAWN_QUEUE, eventType: TRIP_WITHDRAWN_EVENT_TYPE },
+  { queue: INVENTORY_TRIP_CANCELLED_QUEUE, eventType: TRIP_CANCELLED_EVENT_TYPE },
+  { queue: INVENTORY_TRIP_DELAYED_QUEUE, eventType: TRIP_DELAYED_EVENT_TYPE },
 ] as const;
 
 export const TRIP_LIFECYCLE_EVENT_TYPES = QUEUES_BY_EVENT_TYPE.map(
   (pair) => pair.eventType,
-) as [typeof TRIP_PUBLISHED_EVENT_TYPE, typeof TRIP_WITHDRAWN_EVENT_TYPE];
+) as [
+  typeof TRIP_PUBLISHED_EVENT_TYPE,
+  typeof TRIP_WITHDRAWN_EVENT_TYPE,
+  typeof TRIP_CANCELLED_EVENT_TYPE,
+  typeof TRIP_DELAYED_EVENT_TYPE,
+];
 
 /** Declare durable queues early so trip events wait safely for the consumer. */
 @Injectable()

@@ -2,10 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { Inject, Injectable, Logger } from '@nestjs/common';
 import type {
   EventEnvelope,
+  TripCancelledPayloadV1,
+  TripDelayedPayloadV1,
   TripPublishedPayloadV1,
   TripWithdrawnPayloadV1,
 } from '@app/contracts';
 import {
+  TRIP_CANCELLED_EVENT_TYPE,
+  TRIP_DELAYED_EVENT_TYPE,
   TRIP_PUBLISHED_EVENT_TYPE,
   TRIP_WITHDRAWN_EVENT_TYPE,
 } from '@app/contracts';
@@ -27,7 +31,9 @@ import {
   WHOLE_TRIP,
 } from '../seats/services/availability-publisher.service.js';
 import {
+  buildTripCancelledHoldReleased,
   buildTripPublicationRefused,
+  buildTripSeatsClosed,
   buildTripSeatsCreated,
 } from '../seats/inventory-events.factory.js';
 import { verdictFor } from '../seats/publication-validation.js';
@@ -57,6 +63,14 @@ export class TripLifecycleConsumer implements EventHandlerPort {
       case TRIP_WITHDRAWN_EVENT_TYPE:
         return this.handleWithdrawn(
           envelope as EventEnvelope<string, TripWithdrawnPayloadV1>,
+        );
+      case TRIP_CANCELLED_EVENT_TYPE:
+        return this.handleCancelled(
+          envelope as EventEnvelope<string, TripCancelledPayloadV1>,
+        );
+      case TRIP_DELAYED_EVENT_TYPE:
+        return this.handleDelayed(
+          envelope as EventEnvelope<string, TripDelayedPayloadV1>,
         );
       default:
         return { status: 'skipped', skipReason: 'unrecognized_event_type' };
@@ -185,6 +199,76 @@ export class TripLifecycleConsumer implements EventHandlerPort {
     // refund flow.
     await this.unitOfWork.withTransaction((ctx) =>
       this.repository.close(ctx, envelope.payload.tripId),
+    );
+    return { status: 'handled' };
+  }
+
+  private async handleCancelled(
+    envelope: EventEnvelope<string, TripCancelledPayloadV1>,
+  ): Promise<EventHandlingResult> {
+    const now = new Date();
+    await this.unitOfWork.withTransaction(async (ctx) => {
+      const { closed, releasedHolds } =
+        await this.repository.cancelTripAndReleaseHolds(
+          ctx,
+          envelope.payload.tripId,
+          now,
+        );
+      if (!closed) {
+        this.logger.warn(
+          `Cancelled trip ${envelope.payload.tripId} not yet in inventory; seats already non-sellable`,
+        );
+      }
+
+      for (const holdPayload of releasedHolds) {
+        await this.outbox.append(
+          ctx,
+          buildTripCancelledHoldReleased({
+            eventId: randomUUID(),
+            correlationId: envelope.correlationId,
+            occurredAt: now,
+            payload: holdPayload,
+          }),
+        );
+      }
+
+      await this.outbox.append(
+        ctx,
+        buildTripSeatsClosed({
+          eventId: randomUUID(),
+          correlationId: envelope.correlationId,
+          occurredAt: now,
+          payload: {
+            tripId: envelope.payload.tripId,
+            cancellationId: envelope.payload.cancellationId,
+            closedAt: now.toISOString(),
+          },
+        }),
+      );
+
+      if (closed) {
+        await this.availability.publishChange(
+          ctx,
+          envelope.payload.tripId,
+          WHOLE_TRIP,
+          envelope.correlationId,
+          now,
+        );
+      }
+    });
+    return { status: 'handled' };
+  }
+
+  private async handleDelayed(
+    envelope: EventEnvelope<string, TripDelayedPayloadV1>,
+  ): Promise<EventHandlingResult> {
+    await this.unitOfWork.withTransaction((ctx) =>
+      this.repository.applyDelay(ctx, {
+        tripId: envelope.payload.tripId,
+        delaySequence: envelope.payload.delaySequence,
+        fromPosition: envelope.payload.fromPosition,
+        deltaMinutes: envelope.payload.deltaMinutes,
+      }),
     );
     return { status: 'handled' };
   }

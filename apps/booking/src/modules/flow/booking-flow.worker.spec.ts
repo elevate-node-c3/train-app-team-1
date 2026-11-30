@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Logger } from '@nestjs/common';
 import { BookingFlowWorker } from './booking-flow.worker.js';
-import type { BookingFlowRepository } from './booking-flow.repository.js';
+import type { BookingFlowRepository } from './repositories/booking-flow.repository.js';
 import type { BookingFlowService } from './services/booking-flow.service.js';
 import type { BookingConfirmationService } from './services/booking-confirmation.service.js';
 

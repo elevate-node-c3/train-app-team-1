@@ -1,7 +1,7 @@
 import { STAFF_ROLE_KEY } from '@app/common';
 import { ErrorCode } from '@app/contracts';
 import { HttpException } from '@nestjs/common';
-import { RefundOperationsService } from './refund-operations.service.js';
+import { RefundOperationsService } from './services/refund-operations.service.js';
 import { describe, expect, it, vi } from 'vitest';
 import { OperationsController } from './operations.controller.js';
 
