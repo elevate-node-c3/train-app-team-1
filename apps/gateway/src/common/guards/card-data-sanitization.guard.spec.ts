@@ -23,6 +23,27 @@ describe('CardDataSanitizationGuard', () => {
     expect(guard.canActivate(ctx)).toBe(true);
   });
 
+  it('allows non-card codes such as email verification and password reset', () => {
+    expect(
+      guard.canActivate(
+        mockContext({
+          email: 'traveller@example.com',
+          code: '123456',
+          newPassword: 'Str0ng!Passw0rd',
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('still rejects card-specific code aliases', () => {
+    expect(() => guard.canActivate(mockContext({ cardCode: '123' }))).toThrow(
+      HttpException,
+    );
+    expect(() =>
+      guard.canActivate(mockContext({ securityCode: '123' })),
+    ).toThrow(HttpException);
+  });
+
   it('rejects payload containing cardNumber without echoing the value', () => {
     const sensitiveNumber = '4242424242424242';
     const ctx = mockContext({ cardNumber: sensitiveNumber });

@@ -123,6 +123,8 @@ describe('UnreadCountService', () => {
     const service = new UnreadCountService(cache, redis, repository);
 
     await expect(service.invalidate(ACCOUNT)).resolves.toBeUndefined();
-    expect(cache.increment).toHaveBeenCalledTimes(1);
+    // Not even attempted: with no Redis there is nothing cached to invalidate,
+    // and reads are already counting from the database.
+    expect(cache.increment).not.toHaveBeenCalled();
   });
 });

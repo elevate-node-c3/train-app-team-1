@@ -59,11 +59,15 @@ export class UnreadCountService {
    * invalidation that races the commit caches the pre-write count.
    */
   async invalidate(accountId: string): Promise<void> {
+    // Guarded like `current`: with no Redis there is nothing cached to
+    // invalidate, and reads are already counting from the database.
+    if (!this.redis.isAvailable()) return;
+
     const key = unreadGenerationKey(accountId);
     const generation = await this.cache.increment(key);
 
     if (generation === null) {
-      // No Redis, so nothing is cached to invalidate; reads go to the database.
+      // Redis dropped between the check and the write; reads fall back too.
       return;
     }
 

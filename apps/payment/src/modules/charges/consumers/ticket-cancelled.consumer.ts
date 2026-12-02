@@ -27,6 +27,11 @@ export class TicketCancelledConsumer implements EventHandlerPort {
       payload.bookingReference,
     );
     if (!charge) return { status: 'skipped', skipReason: 'unknown_charge' };
+    // Only a captured charge can be refunded. A started/cancelled charge has
+    // no money to return, and a fully refunded one has nothing left.
+    if (charge.status !== 'succeeded') {
+      return { status: 'skipped', skipReason: 'not_refundable' };
+    }
 
     try {
       const result = await this.refunds.intakeTicketRefund(payload, envelope.correlationId ?? envelope.id);

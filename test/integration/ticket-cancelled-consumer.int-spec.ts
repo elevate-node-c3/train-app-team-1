@@ -1,20 +1,24 @@
-import type { RefundService } from '../../apps/payment/src/modules/charges/services/refund.service.js';
 import { randomUUID } from 'node:crypto';
-import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
+import { DataSourceInitializer } from '@app/common/persistence/data-source-initializer.js';
+import { TypeOrmUnitOfWork } from '@app/common/persistence/typeorm-unit-of-work.js';
 import {
   TICKET_CANCELLED_EVENT_TYPE,
   TICKET_CANCELLED_VERSION,
   type TicketCancelledEvent,
 } from '@app/contracts';
+import { TypeOrmOutboxRepository } from '@app/messaging';
 import { PermanentEventError } from '@app/messaging/event-errors.js';
 
 import { TicketCancelledConsumer } from '../../apps/payment/src/modules/charges/consumers/ticket-cancelled.consumer.js';
 import { PaymentChargeEntity } from '../../apps/payment/src/modules/charges/entities/payment-charge.entity.js';
+import { RefundAttemptEntity } from '../../apps/payment/src/modules/charges/entities/refund-attempt.entity.js';
+import { RefundEntity } from '../../apps/payment/src/modules/charges/entities/refund.entity.js';
 import { PaymentChargeRepository } from '../../apps/payment/src/modules/charges/repositories/payment-charge.repository.js';
-import { PaymentDoubleService } from '../../apps/payment/src/modules/charges/services/payment-double.service.js';
-import type { ChargeCardRepository } from '../../apps/payment/src/modules/charges/repositories/charge-card.repository.js';
-import type { PaymentIntentService } from '../../apps/payment/src/modules/charges/services/payment-intent.service.js';
+import { RefundAttemptRepository } from '../../apps/payment/src/modules/charges/repositories/refund-attempt.repository.js';
+import { RefundRepository } from '../../apps/payment/src/modules/charges/repositories/refund.repository.js';
+import { RefundService } from '../../apps/payment/src/modules/charges/services/refund.service.js';
 import {
   closePaymentDataSource,
   paymentDataSource,
@@ -22,10 +26,10 @@ import {
 } from './support/payment-database.js';
 
 const BOOKING = randomUUID();
+const TICKET_ID = randomUUID();
 
 let ds: DataSource;
 let repository: PaymentChargeRepository;
-let paymentDouble: PaymentDoubleService;
 let consumer: TicketCancelledConsumer;
 
 async function seedCharge(props: {
@@ -77,7 +81,7 @@ function ticketCancelled(props: {
     correlationId: 'corr-1',
     producer: 'booking',
     payload: {
-      ticketId: props.ticketId ?? 't1',
+      ticketId: props.ticketId ?? TICKET_ID,
       bookingReference: props.bookingReference,
       passengerRef: randomUUID(),
       tripId: randomUUID(),
@@ -94,14 +98,15 @@ beforeEach(async () => {
   ds = await paymentDataSource();
   await truncatePayment(ds);
   repository = new PaymentChargeRepository(ds.getRepository(PaymentChargeEntity));
-  // refund() only needs the charge repository; the other collaborators belong
-  // to start/cancel and are not touched by these cases.
-  paymentDouble = new PaymentDoubleService(
+  const initializer = new DataSourceInitializer(ds);
+  const refundService = new RefundService(
+    new RefundRepository(ds.getRepository(RefundEntity)),
+    new RefundAttemptRepository(ds.getRepository(RefundAttemptEntity)),
     repository,
-    {} as ChargeCardRepository,
-    {} as PaymentIntentService,
+    new TypeOrmUnitOfWork(initializer),
+    new TypeOrmOutboxRepository(initializer),
   );
-  consumer = new TicketCancelledConsumer(repository, paymentDouble as unknown as RefundService);
+  consumer = new TicketCancelledConsumer(repository, refundService);
 });
 
 afterAll(async () => {
@@ -109,12 +114,11 @@ afterAll(async () => {
 });
 
 describe('TicketCancelledConsumer (real PostgreSQL)', () => {
-  it("refunds the ticket's fare share with the derived key", async () => {
+  it("records the ticket's fare share as one queued refund", async () => {
     const paymentReference = await seedCharge({
       bookingReference: BOOKING,
       amountPiastres: 20000,
     });
-    const refund = vi.spyOn(paymentDouble, 'refund');
 
     const result = await consumer.handle(
       ticketCancelled({ bookingReference: BOOKING, paymentReference }),
@@ -122,19 +126,38 @@ describe('TicketCancelledConsumer (real PostgreSQL)', () => {
     );
 
     expect(result).toEqual({ status: 'handled' });
-    expect(await chargeRow(paymentReference)).toMatchObject({
-      status: 'refunded',
-      refund_amount_piastres: 7750,
+    const [refund] = await ds.query(
+      `SELECT id, charge_id, status, amount_piastres, request_key, scope,
+              ticket_id
+         FROM refund WHERE request_key = $1`,
+      [`ticket:${TICKET_ID}:refund`],
+    );
+    expect(refund).toMatchObject({
+      charge_id: paymentReference,
+      status: 'pending',
+      amount_piastres: 7750,
+      request_key: `ticket:${TICKET_ID}:refund`,
+      scope: 'ticket',
+      ticket_id: TICKET_ID,
     });
-    expect(refund).toHaveBeenCalledWith({
-      bookingReference: BOOKING,
-      paymentReference,
-      idempotencyKey: 'ticket:t1:refund',
-      amountPiastres: 7750,
+    const [attempt] = await ds.query(
+      `SELECT status, attempt_number, stripe_idempotency_key
+         FROM refund_attempt WHERE refund_id = $1`,
+      [refund.id],
+    );
+    expect(attempt).toEqual({
+      status: 'queued',
+      attempt_number: 1,
+      stripe_idempotency_key: `ticket:${TICKET_ID}:refund:1`,
+    });
+    // The money moves on the Stripe webhook, not on event intake.
+    expect(await chargeRow(paymentReference)).toMatchObject({
+      status: 'succeeded',
+      refund_amount_piastres: null,
     });
   });
 
-  it('is idempotent: the same event delivered twice refunds once', async () => {
+  it('is idempotent: the same event delivered twice records one refund', async () => {
     const paymentReference = await seedCharge({
       bookingReference: BOOKING,
       amountPiastres: 20000,
@@ -143,20 +166,19 @@ describe('TicketCancelledConsumer (real PostgreSQL)', () => {
       bookingReference: BOOKING,
       paymentReference,
     });
-    const updates = vi.spyOn(repository, 'refundSucceeded');
-    const refund = vi.spyOn(paymentDouble, 'refund');
 
     expect(await consumer.handle(envelope, 1)).toEqual({ status: 'handled' });
     expect(await consumer.handle(envelope, 2)).toEqual({ status: 'handled' });
 
-    expect(updates).toHaveBeenCalledTimes(1);
-    expect(await refund.mock.results[1].value).toMatchObject({
-      status: 'ALREADY_REFUNDED',
-      amountPiastres: 7750,
-    });
-    expect((await chargeRow(paymentReference)).refund_amount_piastres).toBe(
-      7750,
+    const [counts] = await ds.query(
+      `SELECT (SELECT count(*)::int FROM refund) AS refunds,
+              (SELECT count(*)::int FROM refund_attempt) AS attempts`,
     );
+    expect(counts).toEqual({ refunds: 1, attempts: 1 });
+    expect(await chargeRow(paymentReference)).toMatchObject({
+      status: 'succeeded',
+      refund_amount_piastres: null,
+    });
   });
 
   it('skips an unknown charge rather than retrying it', async () => {
@@ -183,6 +205,10 @@ describe('TicketCancelledConsumer (real PostgreSQL)', () => {
     );
 
     expect(result).toEqual({ status: 'skipped', skipReason: 'not_refundable' });
+    const [refunds] = await ds.query(
+      `SELECT count(*)::int AS n FROM refund`,
+    );
+    expect(refunds.n).toBe(0);
     expect((await chargeRow(paymentReference)).status).toBe('started');
   });
 

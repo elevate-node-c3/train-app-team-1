@@ -17,6 +17,10 @@ async function stateCheck(source: DataSource): Promise<string> {
   return row?.expression ?? '';
 }
 
+function allowsReleased(expression: string): boolean {
+  return expression.includes('released');
+}
+
 function expectReleasedAllowed(expression: string): void {
   expect(expression).toContain('held');
   expect(expression).toContain('sold');
@@ -43,10 +47,21 @@ describe('TA-109 inventory released-state migration (real PostgreSQL)', () => {
   it('applies, rolls back, and reapplies cleanly', async () => {
     expectReleasedAllowed(await stateCheck(source));
 
-    await source.undoLastMigration();
-    expectReleasedRejected(await stateCheck(source));
+    try {
+      // Later migrations may sit above this one, so undo until its schema is gone.
+      for (
+        let remaining = source.migrations.length;
+        remaining > 0 && allowsReleased(await stateCheck(source));
+        remaining -= 1
+      ) {
+        await source.undoLastMigration();
+      }
+      expectReleasedRejected(await stateCheck(source));
+    } finally {
+      // Never leave the shared test database one migration behind after a failure.
+      await source.runMigrations();
+    }
 
-    await source.runMigrations();
     expectReleasedAllowed(await stateCheck(source));
   });
 });

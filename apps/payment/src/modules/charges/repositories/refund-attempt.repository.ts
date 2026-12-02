@@ -165,6 +165,11 @@ export class RefundAttemptRepository {
     return (result.affected ?? 0) > 0;
   }
 
+  /**
+   * Not scoped to the lease owner, unlike markSubmitted: the webhook and
+   * reconciliation paths reach an attempt they never leased, and the status
+   * guard below is what keeps the transition one-way.
+   */
   async markFailed(
     ctx: TransactionContext,
     id: string,
@@ -173,7 +178,6 @@ export class RefundAttemptRepository {
     retryable: boolean,
     stripeStatus: string | null,
     stripeResponse: Record<string, unknown> | null,
-    _workerId: string,
   ): Promise<boolean> {
     const em = entityManagerOf(ctx);
     const result = await em

@@ -213,7 +213,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
           },
         ]);
       }
-      const saved = replay.responseJson as unknown as CancelTripResponse;
+      const saved = JSON.parse(replay.responseJson) as CancelTripResponse;
       const live = await this.bookingClient?.getProgress({
         cancellationId: saved.cancellationId,
       });
@@ -462,7 +462,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
           },
         ]);
       }
-      return replay.responseJson as unknown as DelayTripResponse;
+      return JSON.parse(replay.responseJson) as DelayTripResponse;
     }
 
     const correlationId = this.cls.get<string>(CORRELATION_ID_KEY) ?? randomUUID();

@@ -93,7 +93,7 @@ const TRIP_ID = randomUUID();
 const CORRELATION_ID = 'corr-refund-lifecycle';
 const CHARGE_PIASTRES = 12_000;
 const TICKET_PIASTRES = 5_000;
-const CAIRO_DATE = '2026-11-29';
+const CAIRO_DATE = cairoCivilDateOf(new Date());
 const BEFORE_DEPARTURE = new Date('2099-01-01T00:00:00+02:00');
 const FIXED_NOW = new Date('2099-01-01T00:00:00.000Z');
 

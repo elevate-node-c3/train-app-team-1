@@ -84,7 +84,6 @@ async function seedFailedRefund(options: {
         true,
         'failed',
         null,
-        'seed',
       );
       await refunds.setCurrentAttempt(ctx, refundId, attemptId);
     }

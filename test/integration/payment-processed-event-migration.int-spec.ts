@@ -113,10 +113,21 @@ describe('TA-109 payment processed-event migration (real PostgreSQL)', () => {
   it('applies, rolls back, and reapplies cleanly', async () => {
     expectApplied(await schema(source));
 
-    await source.undoLastMigration();
-    expectAbsent(await schema(source));
+    try {
+      // Later migrations may sit above this one, so undo until its table is gone.
+      for (
+        let remaining = source.migrations.length;
+        remaining > 0 && (await schema(source)).table;
+        remaining -= 1
+      ) {
+        await source.undoLastMigration();
+      }
+      expectAbsent(await schema(source));
+    } finally {
+      // Never leave the shared test database one migration behind after a failure.
+      await source.runMigrations();
+    }
 
-    await source.runMigrations();
     expectApplied(await schema(source));
   });
 });

@@ -219,7 +219,7 @@ describe('payment schema', () => {
       paymentReference: charge.id,
       idempotencyKey: `booking:${charge.bookingReference}:refund`,
       amountPiastres: 6955,
-      accountId: charge.bookingReference,
+      accountId: randomUUID(),
     };
     const responses = await Promise.all([
       service.refund(request),

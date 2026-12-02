@@ -424,6 +424,22 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       [holdGroupId, randomUUID(), randomUUID(), soldGroupId, randomUUID(), randomUUID()],
     );
     await inventoryDs.query(
+      `INSERT INTO seat_hold_leg
+         (id, hold_id, trip_id, travel_class_id, origin_station_id,
+          destination_station_id, origin_position, destination_position,
+          segment, outcome, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, 3, '[1,3)'::int4range,
+               'SAME_COACH', now())`,
+      [
+        randomUUID(),
+        holdGroupId,
+        TRIP_916_ID,
+        CLASS_FIRST,
+        STN_CAIRO,
+        STN_ALEX,
+      ],
+    );
+    await inventoryDs.query(
       `INSERT INTO seat_occupation (id, trip_seat_id, trip_id, segment, state, hold_expires_at, hold_id) VALUES
          ($1, $2, $3, '[1,3)'::int4range, 'held', now() + interval '15 minutes', $4),
          ($5, $6, $3, '[1,3)'::int4range, 'sold', NULL, $7)`,
@@ -622,7 +638,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     // Redis reports unavailable, so the count comes straight from Postgres and
     // the assertions below stay exact rather than depending on a cache.
     const unreadCount = new UnreadCountService(
-      {} as never,
+      { get: async () => null, increment: async () => null } as never,
       { isAvailable: () => false } as never,
       inboxRepo,
     );
@@ -1083,6 +1099,18 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     expect(cancelRetry.alreadyCancelled).toBe(true);
     expect(cancelRetry.cancellationId).toBe(cancelRes.cancellationId);
 
+    // The same key replays the stored response instead of reading the trip
+    // row, which is a different branch and the one that serves a timed-out
+    // retry. It is only meaningful if the saved fields survive the round trip.
+    const cancelSameKey = await catalogDisruptionService.cancelTrip(
+      { tripId: TRIP_916_ID, reason: 'track maintenance' },
+      'cancel-idem-1',
+      OPERATOR_ID,
+    );
+    expect(cancelSameKey.cancellationId).toBe(cancelRes.cancellationId);
+    expect(cancelSameKey.tripId).toBe(TRIP_916_ID);
+    expect(cancelSameKey.trainNumber).toBe(cancelRes.trainNumber);
+
     // Delaying cancelled trip refused
     await expect(
       catalogDisruptionService.delayTrip(
@@ -1106,8 +1134,11 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     );
     expect(postSearch.trips).toHaveLength(0);
     expect(postSearch.emptyResult?.reason).toBeDefined();
-    // Availability Redis cache key was busted
-    expect(await cacheAside.get(availKey)).toBeNull();
+    // Cancellation bumps the availability version, moving readers to fresh
+    // segment keys; the old version key itself is retained.
+    if (redis.isAvailable()) {
+      expect(await cacheAside.get(availKey)).toBe(2);
+    }
 
     // 8. Inventory closes trip, releases holds, leaves sold seat untouched, refuses subsequent hold from DB
     const [tripCancelEventRow] = await catalogDs.query(
@@ -1387,10 +1418,12 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       limit: 10,
       language: 'en',
     });
-    // The count is UnreadCountService's now, so a page read no longer carries it.
-    expect(feeInbox.items).toHaveLength(2); // 1 delay + 1 trip cancellation
-    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(2);
+    // The fee account owns the delayed 917 booking too, and each delay
+    // sequence is its own notification: seq 1 (+45), seq 2 (+20), then the
+    // cancellation of its 916 booking.
+    expect(feeInbox.items).toHaveLength(3);
+    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(3);
     await inboxRepo.markRead(feeAccount, feeInbox.items[0].id);
-    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(1);
+    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(2);
   });
 });

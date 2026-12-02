@@ -112,7 +112,7 @@ export class RefundOperationsService {
             return 'succeeded';
           }
           if (stripeStatus === 'failed' || stripeStatus === 'canceled') {
-            await this.attempts.markFailed(ctx, currentAttempt.id, 'stripe_refund_failed', 'stripe refund failed', true, stripeStatus, null, 'retry-recon');
+            await this.attempts.markFailed(ctx, currentAttempt.id, 'stripe_refund_failed', 'stripe refund failed', true, stripeStatus, null);
             return 'failed';
           }
           return 'unknown';

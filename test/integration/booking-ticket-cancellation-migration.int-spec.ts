@@ -116,12 +116,27 @@ describe('TA-109 ticket cancellation migration (real PostgreSQL)', () => {
   });
 
   it('applies, rolls back, and reapplies cleanly', async () => {
+    const applied = async (): Promise<boolean> =>
+      (await ticketColumns(source)).length > 0 ||
+      (await cancellationIndex(source)) !== undefined;
+
     expectApplied(await ticketColumns(source), await cancellationIndex(source));
 
-    await source.undoLastMigration();
-    expectAbsent(await ticketColumns(source), await cancellationIndex(source));
+    try {
+      // Later migrations may sit above this one, so undo until its schema is gone.
+      for (
+        let remaining = source.migrations.length;
+        remaining > 0 && (await applied());
+        remaining -= 1
+      ) {
+        await source.undoLastMigration();
+      }
+      expectAbsent(await ticketColumns(source), await cancellationIndex(source));
+    } finally {
+      // Never leave the shared test database one migration behind after a failure.
+      await source.runMigrations();
+    }
 
-    await source.runMigrations();
     expectApplied(await ticketColumns(source), await cancellationIndex(source));
   });
 });

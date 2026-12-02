@@ -117,7 +117,6 @@ export class RefundExecutionWorker {
             definitiveFailure!.retryable,
             null,
             null,
-            'refund-worker',
           );
           const moved = await this.refunds.markFailed(
             ctx,

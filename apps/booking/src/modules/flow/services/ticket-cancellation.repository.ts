@@ -38,7 +38,11 @@ export class TicketCancellationRepository {
     return row?.status ?? null;
   }
 
-  /** A voided or unissued ticket cannot be cancelled or replayed. */
+  /**
+   * Include voided tickets so preview/confirm can answer with the real reason
+   * (the trip was cancelled) instead of a misleading 404. `tryCancel` still
+   * only updates active rows, so a voided ticket can never be cancelled.
+   */
   findOwnedActiveOrCancelled(
     ticketId: string,
     ownerId: string,
@@ -46,7 +50,7 @@ export class TicketCancellationRepository {
     return this.find({
       id: ticketId,
       ownerId,
-      status: In(['active', 'cancelled']),
+      status: In(['active', 'cancelled', 'voided']),
     });
   }
 
