@@ -55,7 +55,6 @@ export class RefundWebhookService {
       for (const a of found) {
         const ok = await this.attempts.claimReconciliationLease(ctx, a.id, 'recon-worker');
         if (ok) {
-          const r = await this.refunds.findById(a.refundId);
           leased.push({ attemptId: a.id, refundId: a.refundId, stripeRefundId: a.stripeRefundId, workerId: 'recon-worker' });
         }
       }

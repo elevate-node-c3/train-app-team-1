@@ -1,6 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Inject } from '@nestjs/common';
-import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 import { UNIT_OF_WORK } from '@app/common/persistence/unit-of-work.port.js';
 import type { UnitOfWorkPort } from '@app/common/persistence/unit-of-work.port.js';
 import { OUTBOX, type OutboxPort } from '@app/messaging';

@@ -29,7 +29,6 @@ import {
   truncateInventory,
 } from './support/inventory-database.js';
 import {
-  occupationState,
   seedSoldSeat,
 } from './support/sold-seat-fixture.js';
 import { seedSixStopTrip, SIX_STOP_TRIP } from './support/inventory-fixture.js';
@@ -45,7 +44,6 @@ import { PaymentDoubleService } from '../../apps/payment/src/modules/charges/ser
 import { PaymentChargeRepository } from '../../apps/payment/src/modules/charges/repositories/payment-charge.repository.js';
 import { TicketCancelledConsumer as PaymentConsumer } from '../../apps/payment/src/modules/charges/consumers/ticket-cancelled.consumer.js';
 
-import { NodemailerEmailSender } from '../../apps/notification/src/modules/verification-emails/email-sender.js';
 import { TicketCancelledConsumer as NotificationConsumer } from '../../apps/notification/src/modules/booking-outcomes/consumers/ticket-cancelled.consumer.js';
 
 const OWNER = randomUUID();
@@ -220,8 +218,8 @@ describe('TA-109 cancellation end-to-end', () => {
     );
     const inventoryConsumer = new InventoryConsumer(releaseService);
     await expect(inventoryConsumer.handle(event)).resolves.toEqual({ status: 'handled' });
-    const [occ] = await inventoryDs.query(`SELECT state FROM seat_occupation WHERE released_at IS NULL AND trip_id = $1`, [TRIP_ID]);
-    // The released row drops out of the partial index; a held row may or may not exist.
+    // The released row drops out of the partial index; a held row may or may not
+    // exist, so the count below is what this asserts on.
     const releasedRows = await inventoryDs.query(`SELECT count(*)::int AS n FROM seat_occupation WHERE state = 'released' AND trip_id = $1`, [TRIP_ID]);
     expect(releasedRows[0].n).toBe(1);
 

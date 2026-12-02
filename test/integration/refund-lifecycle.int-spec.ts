@@ -19,7 +19,6 @@ import {
   REFUND_COMPLETED_EVENT_TYPE,
   REFUND_COMPLETED_VERSION,
   REFUND_FAILED_EVENT_TYPE,
-  REFUND_FAILED_VERSION,
   cairoCivilDateOf,
   type EventEnvelope,
   type RefundChargeRequest,
@@ -214,7 +213,7 @@ function stripeRefundFixture(
 ): Stripe.Refund {
   const stored = stripe.byId.get(stripeRefundId);
   return {
-    ...(stored ?? {}),
+    ...stored,
     id: stripeRefundId,
     amount: input.amount ?? stored?.amount ?? TICKET_PIASTRES,
     currency: 'egp',
