@@ -65,15 +65,11 @@ export class Ta113ReminderDispatch1798000000007 implements MigrationInterface {
         UNIQUE (ticket_id, lead_hours)
     `);
 
-    await queryRunner.query(`
-      CREATE INDEX idx_trip_reminder_due
-        ON trip_reminder (remind_at)
-        WHERE status = 'scheduled'
-    `);
+    // No index needed for the due query: TA-112 already created
+    // idx_trip_reminder_due on (remind_at) WHERE status = 'scheduled'.
   }
 
   async down(queryRunner: QueryRunner): Promise<void> {
-    await queryRunner.query('DROP INDEX IF EXISTS idx_trip_reminder_due');
     await queryRunner.query(`
       ALTER TABLE trip_reminder
         DROP CONSTRAINT IF EXISTS uq_trip_reminder_ticket_lead
