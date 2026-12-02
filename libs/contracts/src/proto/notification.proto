@@ -12,6 +12,9 @@ service NotificationService {
   // TA-113. Affects only the entries that existed when it was asked, so a
   // notification arriving in the same instant stays unread.
   rpc MarkAllNotificationsRead (MarkAllNotificationsReadRequest) returns (UnreadCountResponse);
+  // TA-113. One device, one token; re-registering moves it to this account.
+  rpc RegisterPushToken (PushTokenRequest) returns (PushTokenResponse);
+  rpc RemovePushToken (PushTokenRequest) returns (PushTokenResponse);
 }
 
 message ListNotificationsRequest {
@@ -48,6 +51,14 @@ message MarkNotificationReadRequest {
 }
 
 message MarkAllNotificationsReadRequest {}
+
+message PushTokenRequest {
+  string token = 1;
+}
+
+message PushTokenResponse {
+  bool ok = 1;
+}
 
 message MarkNotificationReadResponse {
   string notificationId = 1;

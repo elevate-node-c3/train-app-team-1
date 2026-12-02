@@ -1,5 +1,7 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
   Headers,
   HttpCode,
@@ -13,6 +15,7 @@ import { RequireAccess, resolveLanguage } from '@app/common';
 import {
   ListNotificationsQueryDto,
   NotificationIdParamDto,
+  PushTokenDto,
 } from './dto/notifications.dto.js';
 import { NotificationsGrpcClientService } from './notifications.grpc.client.js';
 
@@ -72,6 +75,22 @@ export class NotificationsController {
   @HttpCode(HttpStatus.OK)
   markAllRead() {
     return this.client.markAllRead();
+  }
+
+  /** This device now belongs to this account; re-registering moves it. */
+  @Post('push-tokens')
+  @RequireAccess('traveller')
+  @HttpCode(HttpStatus.CREATED)
+  registerPushToken(@Body() body: PushTokenDto) {
+    return this.client.registerPushToken(body.token);
+  }
+
+  /** Signing out: this device stops receiving this account's pushes. */
+  @Delete('push-tokens')
+  @RequireAccess('traveller')
+  @HttpCode(HttpStatus.OK)
+  removePushToken(@Body() body: PushTokenDto) {
+    return this.client.removePushToken(body.token);
   }
 }
 

@@ -12,6 +12,7 @@ import type {
   ListNotificationsRequest,
   ListNotificationsResponse,
   MarkNotificationReadResponse,
+  PushTokenResponse,
   UnreadCountResponse,
 } from '@app/contracts';
 
@@ -55,6 +56,18 @@ export class NotificationsGrpcClientService {
   markAllRead(): Promise<UnreadCountResponse> {
     return this.call((metadata, options) =>
       this.client.markAllNotificationsRead({}, metadata, options),
+    );
+  }
+
+  registerPushToken(token: string): Promise<PushTokenResponse> {
+    return this.call((metadata, options) =>
+      this.client.registerPushToken({ token }, metadata, options),
+    );
+  }
+
+  removePushToken(token: string): Promise<PushTokenResponse> {
+    return this.call((metadata, options) =>
+      this.client.removePushToken({ token }, metadata, options),
     );
   }
 

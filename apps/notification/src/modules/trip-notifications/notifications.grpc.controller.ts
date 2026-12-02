@@ -13,9 +13,12 @@ import {
   type ListNotificationsResponse,
   type MarkNotificationReadRequest,
   type MarkNotificationReadResponse,
+  type PushTokenRequest,
+  type PushTokenResponse,
   type UnreadCountResponse,
 } from '@app/contracts';
 
+import { DevicePushTokenService } from './services/device-push-token.service.js';
 import { TripDisruptionNotificationsService } from './services/trip-disruption-notifications.service.js';
 
 @Controller()
@@ -24,6 +27,7 @@ import { TripDisruptionNotificationsService } from './services/trip-disruption-n
 export class NotificationsGrpcController {
   constructor(
     private readonly notifications: TripDisruptionNotificationsService,
+    private readonly tokens: DevicePushTokenService,
     private readonly cls: ClsService,
   ) {}
 
@@ -66,6 +70,30 @@ export class NotificationsGrpcController {
     try {
       const accountId = this.cls.get<string>(CALLER_ACCOUNT_ID_KEY) ?? '';
       return await this.notifications.markAllRead(accountId);
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(NOTIFICATION_SERVICE_NAME, 'RegisterPushToken')
+  async registerPushToken(
+    request: PushTokenRequest,
+  ): Promise<PushTokenResponse> {
+    try {
+      const accountId = this.cls.get<string>(CALLER_ACCOUNT_ID_KEY) ?? '';
+      await this.tokens.register(accountId, request.token);
+      return { ok: true };
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(NOTIFICATION_SERVICE_NAME, 'RemovePushToken')
+  async removePushToken(request: PushTokenRequest): Promise<PushTokenResponse> {
+    try {
+      const accountId = this.cls.get<string>(CALLER_ACCOUNT_ID_KEY) ?? '';
+      await this.tokens.unregister(accountId, request.token);
+      return { ok: true };
     } catch (error: unknown) {
       throw toRpcException(error);
     }

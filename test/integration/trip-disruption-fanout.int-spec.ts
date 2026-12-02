@@ -46,6 +46,7 @@ import { migrations as notificationMigrations } from '../../apps/notification/sr
 import { NotificationInboxEntity } from '../../apps/notification/src/modules/trip-notifications/entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from '../../apps/notification/src/modules/trip-notifications/entities/push-delivery.entity.js';
 import { TripReminderEntity } from '../../apps/notification/src/modules/trip-notifications/entities/trip-reminder.entity.js';
+import { DevicePushTokenEntity } from '../../apps/notification/src/modules/trip-notifications/entities/device-push-token.entity.js';
 import { TravellerProfileEntity } from '../../apps/notification/src/modules/profile-completed/entities/traveller-profile.entity.js';
 import { NotificationInboxRepository } from '../../apps/notification/src/modules/trip-notifications/notification-inbox.repository.js';
 import { PushSimulatorService } from '../../apps/notification/src/modules/trip-notifications/push-simulator.js';
@@ -601,6 +602,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       notificationDs.getRepository(NotificationInboxEntity),
       notificationDs.getRepository(PushDeliveryEntity),
       notificationDs.getRepository(TripReminderEntity),
+      notificationDs.getRepository(DevicePushTokenEntity),
     );
     const emailsSent: { to: string; subject: string; text: string }[] = [];
     const emailSenderStub = {

@@ -1,5 +1,14 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, IsUUID, Max, Min } from 'class-validator';
+import {
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  IsUUID,
+  Max,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class ListNotificationsQueryDto {
   @IsOptional()
@@ -17,5 +26,13 @@ export class ListNotificationsQueryDto {
 export class NotificationIdParamDto {
   @IsUUID('4')
   notificationId!: string;
+}
+
+/** The device's push token, as the push provider issued it. */
+export class PushTokenDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(512)
+  token!: string;
 }
 

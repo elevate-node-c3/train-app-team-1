@@ -10,6 +10,7 @@ import type {
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 
+import { DevicePushTokenEntity } from './entities/device-push-token.entity.js';
 import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
@@ -25,6 +26,8 @@ export class NotificationInboxRepository {
     private readonly pushes: Repository<PushDeliveryEntity>,
     @InjectRepository(TripReminderEntity)
     private readonly reminders: Repository<TripReminderEntity>,
+    @InjectRepository(DevicePushTokenEntity)
+    private readonly tokens: Repository<DevicePushTokenEntity>,
   ) {}
 
   async recordInboxEntry(
@@ -97,6 +100,53 @@ export class NotificationInboxRepository {
       ),
     );
     return rows.length > 0;
+  }
+
+  /**
+   * Re-registering a token moves it to this account, so a phone that signed
+   * out of one account and into another stops receiving the first account's
+   * pushes with no cleanup pass.
+   */
+  async registerPushToken(token: string, accountId: string): Promise<void> {
+    await this.tokens.query(
+      `INSERT INTO device_push_token (token, account_id)
+       VALUES ($1, $2)
+       ON CONFLICT (token) DO UPDATE
+         SET account_id = EXCLUDED.account_id, updated_at = now()`,
+      [token, accountId],
+    );
+  }
+
+  /** Scoped to the account, so one device cannot unregister another's token. */
+  async removePushToken(token: string, accountId: string): Promise<void> {
+    await this.tokens.query(
+      'DELETE FROM device_push_token WHERE token = $1 AND account_id = $2',
+      [token, accountId],
+    );
+  }
+
+  /** Unconditional: the provider says this token is dead for anyone. */
+  async removeRejectedPushToken(
+    token: string,
+    ctx?: TransactionContext,
+  ): Promise<void> {
+    await this.tokensManager(ctx).query(
+      'DELETE FROM device_push_token WHERE token = $1',
+      [token],
+    );
+  }
+
+  async pushTokensFor(
+    accountId: string,
+    ctx?: TransactionContext,
+  ): Promise<string[]> {
+    const rows = unwrap<{ token: string }>(
+      await this.tokensManager(ctx).query(
+        'SELECT token FROM device_push_token WHERE account_id = $1',
+        [accountId],
+      ),
+    );
+    return rows.map((row) => row.token);
   }
 
   async hasInboxDedupKey(dedupKey: string): Promise<boolean> {
@@ -290,6 +340,10 @@ export class NotificationInboxRepository {
 
   private remindersManager(ctx?: TransactionContext): EntityManager {
     return ctx ? entityManagerOf(ctx) : this.reminders.manager;
+  }
+
+  private tokensManager(ctx?: TransactionContext): EntityManager {
+    return ctx ? entityManagerOf(ctx) : this.tokens.manager;
   }
 }
 

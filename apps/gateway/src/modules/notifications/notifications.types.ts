@@ -7,6 +7,8 @@ import type {
   MarkAllNotificationsReadRequest,
   MarkNotificationReadRequest,
   MarkNotificationReadResponse,
+  PushTokenRequest,
+  PushTokenResponse,
   UnreadCountResponse,
 } from '@app/contracts';
 
@@ -36,5 +38,17 @@ export interface NotificationsGrpcClient {
     metadata?: unknown,
     options?: CallOptions,
   ): Observable<UnreadCountResponse>;
+
+  registerPushToken(
+    request: PushTokenRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<PushTokenResponse>;
+
+  removePushToken(
+    request: PushTokenRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<PushTokenResponse>;
 }
 

@@ -66,6 +66,11 @@ export const notificationEnvSchema = commonEnvSchema.keys({
     .integer()
     .min(1)
     .default(NOTIFICATION_DEFAULTS.claimLeaseSeconds),
+  // The push provider is simulated; these modes exercise its failure paths,
+  // including "the provider rejects every token for an hour".
+  PUSH_SIMULATOR_MODE: Joi.string()
+    .valid('deliver', 'fail', 'reject')
+    .default('deliver'),
 });
 
 export function notificationIdentityServiceKey(): string | undefined {
