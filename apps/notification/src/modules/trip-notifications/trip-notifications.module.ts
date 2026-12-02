@@ -14,6 +14,8 @@ import { BookingOutcomesModule } from '../booking-outcomes/booking-outcomes.modu
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { NotificationsStoreModule } from './notifications-store.module.js';
 import { NotificationsGrpcController } from './notifications.grpc.controller.js';
+import { ReminderDispatchWorker } from './reminder-dispatch.worker.js';
+import { ReminderDispatchService } from './services/reminder-dispatch.service.js';
 import { TripDisruptionNotificationsService } from './services/trip-disruption-notifications.service.js';
 import {
   TripDisruptionNotificationsConsumer,
@@ -31,6 +33,8 @@ import {
   providers: [
     NodemailerEmailSender,
     TripDisruptionNotificationsService,
+    ReminderDispatchService,
+    ReminderDispatchWorker,
     TripDisruptionNotificationsConsumer,
     TypeOrmProcessedEventStore,
     { provide: PROCESSED_EVENT_STORE, useExisting: TypeOrmProcessedEventStore },

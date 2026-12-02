@@ -100,6 +100,7 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
         payload.bookingReference,
         payload.accountId,
         payload.tickets,
+        payload.bookingCode,
       );
     }
 

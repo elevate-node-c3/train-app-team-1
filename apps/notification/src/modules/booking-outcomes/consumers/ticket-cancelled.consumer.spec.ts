@@ -1,8 +1,5 @@
 ﻿import { describe, expect, it, vi } from 'vitest';
 
-/** The inbox and push write is BookingOutcomeNotificationsService's own
- * concern, with its own spec; here it only has to be present. */
-const outcomesStub = () => ({ record: vi.fn().mockResolvedValue(true) });
 import type { EventEnvelope } from '@app/contracts';
 import {
   TICKET_CANCELLED_EVENT_TYPE,
@@ -10,6 +7,10 @@ import {
   type TicketCancelledPayloadV1,
 } from '@app/contracts';
 import { TicketCancelledConsumer } from './ticket-cancelled.consumer.js';
+
+/** The inbox and push write is BookingOutcomeNotificationsService's own
+ * concern, with its own spec; here it only has to be present. */
+const outcomesStub = () => ({ record: vi.fn().mockResolvedValue(true) });
 
 const PAYLOAD: TicketCancelledPayloadV1 = {
   ticketId: 'ticket-1',

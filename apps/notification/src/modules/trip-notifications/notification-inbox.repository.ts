@@ -15,7 +15,8 @@ import { NotificationInboxEntity } from './entities/notification-inbox.entity.js
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
 
-const REMINDER_LEAD_HOURS = 24;
+/** BR-53 asks for both leads; each gets its own row per ticket. */
+const REMINDER_LEAD_HOURS = [24, 2] as const;
 
 @Injectable()
 export class NotificationInboxRepository {
@@ -266,36 +267,107 @@ export class NotificationInboxRepository {
     return updated.length;
   }
 
+  /**
+   * One row per ticket per lead (BR-53 asks for 24 h and 2 h). The copy is
+   * denormalised from the event, so sending a reminder later needs no call to
+   * catalog or booking, and the station names are kept in both languages
+   * because the inbox entry renders in the reader's language.
+   */
   async seedRemindersForBooking(
     bookingReference: string,
     accountId: string,
     tickets: readonly BookingConfirmedTicketV1[],
+    bookingCode?: string,
   ): Promise<void> {
     for (const ticket of tickets) {
       const scheduledDeparture = new Date(ticket.boarding.at.iso);
-      const remindAt = new Date(
-        scheduledDeparture.getTime() - REMINDER_LEAD_HOURS * 3_600_000,
-      );
-      await this.reminders.query(
-        `INSERT INTO trip_reminder (
-           id, booking_reference, ticket_id, trip_id, account_id,
-           boarding_station_id, scheduled_departure_at, effective_departure_at,
-           boarding_delay_minutes, remind_at, status
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled')
-         ON CONFLICT (ticket_id) DO NOTHING`,
-        [
-          randomUUID(),
-          bookingReference,
-          ticket.ticketId,
-          ticket.tripId,
-          accountId,
-          ticket.boarding.stationId,
-          scheduledDeparture,
-          remindAt,
-        ],
-      );
+
+      for (const leadHours of REMINDER_LEAD_HOURS) {
+        const remindAt = new Date(
+          scheduledDeparture.getTime() - leadHours * 3_600_000,
+        );
+        await this.reminders.query(
+          `INSERT INTO trip_reminder (
+             id, booking_reference, ticket_id, trip_id, account_id,
+             boarding_station_id, scheduled_departure_at, effective_departure_at,
+             boarding_delay_minutes, remind_at, status, lead_hours,
+             booking_code, origin_name_en, origin_name_ar,
+             destination_name_en, destination_name_ar,
+             departure_local_date, departure_local_time
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled', $9,
+                   $10, $11, $12, $13, $14, $15, $16)
+           ON CONFLICT (ticket_id, lead_hours) DO NOTHING`,
+          [
+            randomUUID(),
+            bookingReference,
+            ticket.ticketId,
+            ticket.tripId,
+            accountId,
+            ticket.boarding.stationId,
+            scheduledDeparture,
+            remindAt,
+            leadHours,
+            bookingCode ?? null,
+            ticket.boarding.name.en,
+            ticket.boarding.name.ar,
+            ticket.alighting.name.en,
+            ticket.alighting.name.ar,
+            ticket.boarding.at.localDate,
+            ticket.boarding.at.localTime,
+          ],
+        );
+      }
     }
+  }
+
+  /**
+   * Claims due reminders by leasing them, not by marking them sent: a process
+   * that dies between the claim and the delivery would otherwise lose the
+   * reminder for good. Pushing `remind_at` out means a lost attempt simply
+   * comes due again, and the inbox `dedup_key` keeps the retry from producing
+   * a second entry. SKIP LOCKED keeps two instances off the same row.
+   */
+  async claimDueReminders(
+    now: Date,
+    limit: number,
+    leaseMinutes = 2,
+  ): Promise<TripReminderEntity[]> {
+    return unwrap<TripReminderEntity>(
+      await this.reminders.query(
+        `UPDATE trip_reminder
+            SET remind_at = $3::timestamptz + ($4 * interval '1 minute'),
+                updated_at = now()
+          WHERE id IN (
+            SELECT id FROM trip_reminder
+             WHERE status = 'scheduled' AND remind_at <= $1
+             ORDER BY remind_at
+             LIMIT $2
+             FOR UPDATE SKIP LOCKED
+          )
+         RETURNING id, booking_reference AS "bookingReference",
+                   ticket_id AS "ticketId", trip_id AS "tripId",
+                   account_id AS "accountId", lead_hours AS "leadHours",
+                   booking_code AS "bookingCode",
+                   origin_name_en AS "originNameEn",
+                   origin_name_ar AS "originNameAr",
+                   destination_name_en AS "destinationNameEn",
+                   destination_name_ar AS "destinationNameAr",
+                   departure_local_date AS "departureLocalDate",
+                   departure_local_time AS "departureLocalTime"`,
+        [now, limit, now, leaseMinutes],
+      ),
+    );
+  }
+
+  /** Only after every channel for this reminder has been written. */
+  async markReminderSent(id: string): Promise<void> {
+    await this.reminders.query(
+      `UPDATE trip_reminder
+          SET status = 'sent', sent_at = now(), updated_at = now()
+        WHERE id = $1`,
+      [id],
+    );
   }
 
   async cancelRemindersForBooking(
@@ -324,7 +396,7 @@ export class NotificationInboxRepository {
           `UPDATE trip_reminder
               SET boarding_delay_minutes = GREATEST(boarding_delay_minutes, $3),
                   effective_departure_at = scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute'),
-                  remind_at = (scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute')) - interval '24 hours',
+                  remind_at = (scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute')) - (lead_hours * interval '1 hour'),
                   updated_at = now()
             WHERE trip_id = $1
               AND boarding_station_id = $2

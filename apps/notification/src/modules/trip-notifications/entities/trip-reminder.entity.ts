@@ -8,7 +8,8 @@ export class TripReminderEntity {
   @Column({ name: 'booking_reference', type: 'uuid' })
   bookingReference!: string;
 
-  @Column({ name: 'ticket_id', type: 'uuid', unique: true })
+  // Unique per (ticket_id, lead_hours), not alone: a ticket has a 24h and a 2h.
+  @Column({ name: 'ticket_id', type: 'uuid' })
   ticketId!: string;
 
   @Column({ name: 'trip_id', type: 'uuid' })
@@ -31,6 +32,31 @@ export class TripReminderEntity {
 
   @Column({ name: 'remind_at', type: 'timestamptz' })
   remindAt!: Date;
+
+  @Column({ name: 'lead_hours', type: 'integer', default: 24 })
+  leadHours!: 24 | 2;
+
+  /** Denormalised from booking.confirmed: a reminder calls no other service. */
+  @Column({ name: 'booking_code', type: 'text', nullable: true })
+  bookingCode!: string | null;
+
+  @Column({ name: 'origin_name_en', type: 'text', nullable: true })
+  originNameEn!: string | null;
+
+  @Column({ name: 'origin_name_ar', type: 'text', nullable: true })
+  originNameAr!: string | null;
+
+  @Column({ name: 'destination_name_en', type: 'text', nullable: true })
+  destinationNameEn!: string | null;
+
+  @Column({ name: 'destination_name_ar', type: 'text', nullable: true })
+  destinationNameAr!: string | null;
+
+  @Column({ name: 'departure_local_date', type: 'text', nullable: true })
+  departureLocalDate!: string | null;
+
+  @Column({ name: 'departure_local_time', type: 'text', nullable: true })
+  departureLocalTime!: string | null;
 
   @Column({ type: 'varchar', length: 16, default: 'scheduled' })
   status!: 'scheduled' | 'sent' | 'cancelled';
