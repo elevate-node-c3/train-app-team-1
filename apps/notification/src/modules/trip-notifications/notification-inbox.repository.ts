@@ -107,6 +107,10 @@ export class NotificationInboxRepository {
     return row !== null;
   }
 
+  /**
+   * The page only. The unread count is `UnreadCountService`'s, so a page read
+   * does not also count rows: it is the same number the badge already cached.
+   */
   async listInbox(input: {
     accountId: string;
     limit: number;
@@ -114,7 +118,6 @@ export class NotificationInboxRepository {
     language?: string;
   }): Promise<{
     items: NotificationInboxItem[];
-    unreadCount: number;
     nextCursor: string;
   }> {
     const limit = Math.min(Math.max(input.limit || 20, 1), 100);
@@ -158,9 +161,8 @@ export class NotificationInboxRepository {
     const last = page.at(-1);
     const nextCursor =
       hasMore && last ? encodeCursor(new Date(last.created_at), last.id) : '';
-    const unreadCount = await this.getUnreadCount(input.accountId);
 
-    return { items, unreadCount, nextCursor };
+    return { items, nextCursor };
   }
 
   async getUnreadCount(accountId: string): Promise<number> {
@@ -171,10 +173,15 @@ export class NotificationInboxRepository {
     return Number(rows[0]?.cnt ?? 0);
   }
 
+  /**
+   * Null when the entry is not this account's, so the caller answers not-found
+   * for another account's notification (BR-09). COALESCE keeps a repeat call
+   * from moving the timestamp.
+   */
   async markRead(
     accountId: string,
     notificationId: string,
-  ): Promise<{ notificationId: string; readAt: string; unreadCount: number } | null> {
+  ): Promise<{ notificationId: string; readAt: string } | null> {
     const updated = unwrap<{ id: string; read_at: Date }>(
       await this.inbox.query(
         `UPDATE notification_inbox
@@ -185,12 +192,28 @@ export class NotificationInboxRepository {
       ),
     );
     if (updated.length === 0) return null;
-    const unreadCount = await this.getUnreadCount(accountId);
     return {
       notificationId: updated[0].id,
       readAt: new Date(updated[0].read_at).toISOString(),
-      unreadCount,
     };
+  }
+
+  /**
+   * Only the entries that existed when the request was made, so a notification
+   * arriving in the same instant stays unread. Returns how many it marked, so
+   * the caller can skip invalidating a cache nothing changed.
+   */
+  async markAllRead(accountId: string, asOf: Date): Promise<number> {
+    const updated = unwrap<{ id: string }>(
+      await this.inbox.query(
+        `UPDATE notification_inbox
+            SET read_at = now()
+          WHERE account_id = $1 AND read_at IS NULL AND created_at <= $2
+         RETURNING id`,
+        [accountId, asOf],
+      ),
+    );
+    return updated.length;
   }
 
   async seedRemindersForBooking(

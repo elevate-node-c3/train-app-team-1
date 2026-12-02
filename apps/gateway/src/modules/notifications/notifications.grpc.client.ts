@@ -52,6 +52,12 @@ export class NotificationsGrpcClientService {
     );
   }
 
+  markAllRead(): Promise<UnreadCountResponse> {
+    return this.call((metadata, options) =>
+      this.client.markAllNotificationsRead({}, metadata, options),
+    );
+  }
+
   private async call<T>(
     invoke: (metadata: Metadata, options: { deadline: number }) => Observable<T>,
   ): Promise<T> {

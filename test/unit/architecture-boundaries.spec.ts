@@ -45,8 +45,11 @@ describe('Monorepo Architecture Boundaries (§2.5)', () => {
           // Check import/export statements
           if (/^\s*(import|export)\b.*from\s+['"][^'"]+['"]/.test(line)) {
             for (const other of otherServices) {
+              // The app name must end at a path boundary. Without this, a
+              // module named after another app -- notification's own
+              // `booking-outcomes/` -- reads as an import of `booking`.
               const regex = new RegExp(
-                `['"].*(apps/${other}|\\.\\./\\.\\./${other}|@app/${other})`,
+                `['"].*(apps/${other}|\\.\\./\\.\\./${other}|@app/${other})(?=[/'"])`,
               );
               if (regex.test(line)) {
                 violations.push(

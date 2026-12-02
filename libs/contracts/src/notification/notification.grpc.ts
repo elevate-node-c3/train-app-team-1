@@ -46,3 +46,5 @@ export interface MarkNotificationReadResponse {
   unreadCount: number;
 }
 
+export type MarkAllNotificationsReadRequest = Record<string, never>;
+

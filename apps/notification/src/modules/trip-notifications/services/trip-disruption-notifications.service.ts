@@ -16,15 +16,16 @@ import {
   type UnreadCountResponse,
 } from '@app/contracts';
 
-import { NotificationRecipientService } from '../booking-outcomes/notification-recipient.service.js';
-import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
-import { NotificationInboxRepository } from './notification-inbox.repository.js';
+import { NotificationRecipientService } from '../../booking-outcomes/notification-recipient.service.js';
+import { NodemailerEmailSender } from '../../verification-emails/email-sender.js';
+import { NotificationInboxRepository } from '../notification-inbox.repository.js';
 import {
   renderTripCancellationBookingCopy,
   renderTripDelayBookingCopy,
-} from './trip-disruption.template.js';
-import { buildTripCancellationNotified } from './trip-notifications-events.factory.js';
-import { PushSimulatorService } from './push-simulator.js';
+} from '../trip-disruption.template.js';
+import { buildTripCancellationNotified } from '../trip-notifications-events.factory.js';
+import { PushSimulatorService } from '../push-simulator.js';
+import { UnreadCountService } from './unread-count.service.js';
 
 export class NotificationDomainError extends Error {
   constructor(
@@ -47,6 +48,7 @@ export class TripDisruptionNotificationsService {
     private readonly push: PushSimulatorService,
     @Inject(UNIT_OF_WORK) private readonly unitOfWork: UnitOfWorkPort,
     @Inject(OUTBOX) private readonly outbox: OutboxPort,
+    private readonly unread: UnreadCountService,
   ) {}
 
   async handleBookingVoided(
@@ -131,6 +133,9 @@ export class TripDisruptionNotificationsService {
       }
     });
 
+    // After the commit: invalidating inside it would cache the pre-write count.
+    await this.unread.invalidate(payload.accountId);
+
     this.logger.log(
       `Trip cancellation notification sent to ${maskEmail(recipient.email)} for booking ${payload.bookingReference}`,
     );
@@ -194,6 +199,8 @@ export class TripDisruptionNotificationsService {
       });
     });
 
+    await this.unread.invalidate(payload.accountId);
+
     this.logger.log(
       `Trip delay notification sent to ${maskEmail(recipient.email)} for booking ${payload.bookingReference} (seq ${payload.delaySequence})`,
     );
@@ -205,22 +212,23 @@ export class TripDisruptionNotificationsService {
     });
   }
 
-  listInbox(
+  async listInbox(
     accountId: string,
     request: ListNotificationsRequest,
   ): Promise<ListNotificationsResponse> {
     if (!accountId) throw new NotificationDomainError(ErrorCode.UNAUTHORIZED);
-    return this.repository.listInbox({
+    const page = await this.repository.listInbox({
       accountId,
       limit: request.limit,
       cursor: request.cursor,
       language: request.language,
     });
+    return { ...page, unreadCount: await this.unread.current(accountId) };
   }
 
   async getUnreadCount(accountId: string): Promise<UnreadCountResponse> {
     if (!accountId) throw new NotificationDomainError(ErrorCode.UNAUTHORIZED);
-    return { unreadCount: await this.repository.getUnreadCount(accountId) };
+    return { unreadCount: await this.unread.current(accountId) };
   }
 
   async markRead(
@@ -235,6 +243,22 @@ export class TripDisruptionNotificationsService {
     if (!updated) {
       throw new NotificationDomainError(ErrorCode.RESOURCE_NOT_FOUND);
     }
-    return updated;
+    await this.unread.invalidate(accountId);
+    return { ...updated, unreadCount: await this.unread.current(accountId) };
+  }
+
+  /**
+   * Marks everything that existed when the request arrived, so a notification
+   * landing in the same instant stays unread and the count comes back as 1
+   * rather than 0.
+   */
+  async markAllRead(accountId: string): Promise<UnreadCountResponse> {
+    if (!accountId) throw new NotificationDomainError(ErrorCode.UNAUTHORIZED);
+    const asOf = new Date();
+    const marked = await this.repository.markAllRead(accountId, asOf);
+    if (marked > 0) {
+      await this.unread.invalidate(accountId);
+    }
+    return { unreadCount: await this.unread.current(accountId) };
   }
 }

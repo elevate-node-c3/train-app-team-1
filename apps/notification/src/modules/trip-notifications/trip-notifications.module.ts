@@ -14,7 +14,7 @@ import { BookingOutcomesModule } from '../booking-outcomes/booking-outcomes.modu
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { NotificationsStoreModule } from './notifications-store.module.js';
 import { NotificationsGrpcController } from './notifications.grpc.controller.js';
-import { TripDisruptionNotificationsService } from './trip-disruption-notifications.service.js';
+import { TripDisruptionNotificationsService } from './services/trip-disruption-notifications.service.js';
 import {
   TripDisruptionNotificationsConsumer,
   createTripDisruptionNotificationSubscriptions,

@@ -8,6 +8,7 @@ import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
 import { NotificationInboxRepository } from './notification-inbox.repository.js';
 import { PushSimulatorService } from './push-simulator.js';
+import { UnreadCountService } from './services/unread-count.service.js';
 
 @Module({
   imports: [
@@ -20,12 +21,14 @@ import { PushSimulatorService } from './push-simulator.js';
   providers: [
     NotificationInboxRepository,
     PushSimulatorService,
+    UnreadCountService,
     TypeOrmUnitOfWork,
     { provide: UNIT_OF_WORK, useExisting: TypeOrmUnitOfWork },
   ],
   exports: [
     NotificationInboxRepository,
     PushSimulatorService,
+    UnreadCountService,
     UNIT_OF_WORK,
     TypeOrmUnitOfWork,
   ],

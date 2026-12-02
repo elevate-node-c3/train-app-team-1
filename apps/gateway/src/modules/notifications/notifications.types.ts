@@ -4,6 +4,7 @@ import type {
   GetUnreadCountRequest,
   ListNotificationsRequest,
   ListNotificationsResponse,
+  MarkAllNotificationsReadRequest,
   MarkNotificationReadRequest,
   MarkNotificationReadResponse,
   UnreadCountResponse,
@@ -29,5 +30,11 @@ export interface NotificationsGrpcClient {
     metadata?: unknown,
     options?: CallOptions,
   ): Observable<MarkNotificationReadResponse>;
+
+  markAllNotificationsRead(
+    request: MarkAllNotificationsReadRequest,
+    metadata?: unknown,
+    options?: CallOptions,
+  ): Observable<UnreadCountResponse>;
 }
 

@@ -25,12 +25,6 @@ export const STATIONS_TTL_JITTER_FRACTION = 0.1;
 export const AVAILABILITY_TTL_SECONDS = 60;
 export const AVAILABILITY_TTL_JITTER_FRACTION = 0.1;
 
-/** Jitter stays within base * (1 +/- fraction). */
-export function jitteredTtlSeconds(
-  base: number,
-  fraction = 0.1,
-  random: () => number = Math.random,
-): number {
-  const offset = (random() * 2 - 1) * fraction;
-  return Math.max(1, Math.round(base * (1 + offset)));
-}
+// Shared with notification's unread count (TA-113); catalog's callers keep
+// importing it from here.
+export { jitteredTtlSeconds } from '@app/common';

@@ -16,7 +16,7 @@ import {
   type UnreadCountResponse,
 } from '@app/contracts';
 
-import { TripDisruptionNotificationsService } from './trip-disruption-notifications.service.js';
+import { TripDisruptionNotificationsService } from './services/trip-disruption-notifications.service.js';
 
 @Controller()
 @UseInterceptors(GrpcCorrelationInterceptor)
@@ -56,6 +56,16 @@ export class NotificationsGrpcController {
     try {
       const accountId = this.cls.get<string>(CALLER_ACCOUNT_ID_KEY) ?? '';
       return await this.notifications.markRead(accountId, request);
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(NOTIFICATION_SERVICE_NAME, 'MarkAllNotificationsRead')
+  async markAllNotificationsRead(): Promise<UnreadCountResponse> {
+    try {
+      const accountId = this.cls.get<string>(CALLER_ACCOUNT_ID_KEY) ?? '';
+      return await this.notifications.markAllRead(accountId);
     } catch (error: unknown) {
       throw toRpcException(error);
     }

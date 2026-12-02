@@ -55,11 +55,23 @@ export class NotificationsController {
     return this.client.getUnreadCount();
   }
 
+  /** Safe to repeat: marking a read entry again changes nothing. */
   @Post(':notificationId/read')
   @RequireAccess('traveller')
   @HttpCode(HttpStatus.OK)
   markRead(@Param() params: NotificationIdParamDto) {
     return this.client.markRead(params.notificationId);
+  }
+
+  /**
+   * Only the entries that existed when this was asked, so one arriving in the
+   * same instant stays unread.
+   */
+  @Post('read-all')
+  @RequireAccess('traveller')
+  @HttpCode(HttpStatus.OK)
+  markAllRead() {
+    return this.client.markAllRead();
   }
 }
 

@@ -49,7 +49,8 @@ import { TripReminderEntity } from '../../apps/notification/src/modules/trip-not
 import { TravellerProfileEntity } from '../../apps/notification/src/modules/profile-completed/entities/traveller-profile.entity.js';
 import { NotificationInboxRepository } from '../../apps/notification/src/modules/trip-notifications/notification-inbox.repository.js';
 import { PushSimulatorService } from '../../apps/notification/src/modules/trip-notifications/push-simulator.js';
-import { TripDisruptionNotificationsService } from '../../apps/notification/src/modules/trip-notifications/trip-disruption-notifications.service.js';
+import { TripDisruptionNotificationsService } from '../../apps/notification/src/modules/trip-notifications/services/trip-disruption-notifications.service.js';
+import { UnreadCountService } from '../../apps/notification/src/modules/trip-notifications/services/unread-count.service.js';
 import { TripDisruptionNotificationsConsumer } from '../../apps/notification/src/modules/trip-notifications/trip-disruption-notifications.consumer.js';
 import { RefundCompletedConsumer as NotificationRefundCompletedConsumer } from '../../apps/notification/src/modules/booking-outcomes/consumers/refund-completed.consumer.js';
 import { TravellerProfileRepository } from '../../apps/notification/src/modules/profile-completed/traveller-profile.repository.js';
@@ -612,6 +613,13 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       {} as never,
       clsStub,
     );
+    // Redis reports unavailable, so the count comes straight from Postgres and
+    // the assertions below stay exact rather than depending on a cache.
+    const unreadCount = new UnreadCountService(
+      {} as never,
+      { isAvailable: () => false } as never,
+      inboxRepo,
+    );
     const notificationDisruptionService = new TripDisruptionNotificationsService(
       inboxRepo,
       recipientsService,
@@ -619,6 +627,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       new PushSimulatorService(inboxRepo),
       notificationUow,
       notificationOutbox,
+      unreadCount,
     );
     const notificationDisruptionConsumer = new TripDisruptionNotificationsConsumer(
       notificationDisruptionService,
@@ -1364,7 +1373,9 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       limit: 10,
       language: 'en',
     });
-    expect(feeInbox.unreadCount).toBe(2); // 1 delay + 1 trip cancellation
+    // The count is UnreadCountService's now, so a page read no longer carries it.
+    expect(feeInbox.items).toHaveLength(2); // 1 delay + 1 trip cancellation
+    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(2);
     await inboxRepo.markRead(feeAccount, feeInbox.items[0].id);
     expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(1);
   });

@@ -18,7 +18,7 @@ import type {
 } from '@app/messaging';
 import { PermanentEventError } from '@app/messaging/event-errors.js';
 
-import { TripDisruptionNotificationsService } from './trip-disruption-notifications.service.js';
+import { TripDisruptionNotificationsService } from './services/trip-disruption-notifications.service.js';
 
 export const NOTIFICATION_DISRUPTION_QUEUES = {
   [TRIP_CANCELLATION_BOOKING_VOIDED_EVENT_TYPE]:
