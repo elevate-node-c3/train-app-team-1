@@ -219,6 +219,7 @@ describe('payment schema', () => {
       paymentReference: charge.id,
       idempotencyKey: `booking:${charge.bookingReference}:refund`,
       amountPiastres: 6955,
+      accountId: charge.bookingReference,
     };
     const responses = await Promise.all([
       service.refund(request),
@@ -231,7 +232,7 @@ describe('payment schema', () => {
     expect(responses.map((response) => response.amountPiastres)).toEqual([
       6955, 6955,
     ]);
-    expect(responses[0].refundReference).toBe(responses[1].refundReference);
+    expect(responses[0].refundId).toBe(responses[1].refundId);
     expect(await charges.findStatus(charge.id, charge.bookingReference)).toBe(
       'refunded',
     );

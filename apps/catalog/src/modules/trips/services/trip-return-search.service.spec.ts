@@ -26,7 +26,9 @@ const OUTBOUND_SEGMENT = {
   originStationId: RAMSIS,
   destinationStationId: ALEX,
   originDepartureAt: new Date('2026-06-20T03:00:00Z'),
+  originDepartureDelayMinutes: 0,
   destinationArrivalAt: new Date('2026-06-20T05:40:00Z'),
+  destinationArrivalDelayMinutes: 0,
   cairoDepartureDate: '2026-06-20',
 };
 
@@ -57,10 +59,12 @@ function returnRow(
     originNameEn: 'Misr Station',
     originNameAr: 'محطة مصر',
     originDepartureAt: departure,
+    originDepartureDelayMinutes: 0,
     destinationStationId: RAMSIS,
     destinationNameEn: 'Ramsis',
     destinationNameAr: 'رمسيس',
     destinationArrivalAt: new Date(departure.getTime() + 160 * 60 * 1000),
+    destinationArrivalDelayMinutes: 0,
     travelClassNameEn: 'First Class',
     travelClassNameAr: 'الدرجة الأولى',
     intermediateStops: 2,

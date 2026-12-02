@@ -369,12 +369,12 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     const inventoryUow = new TypeOrmUnitOfWork(inventoryInit);
     const inventoryOutbox = new TypeOrmOutboxRepository(inventoryInit);
     const inventoryConsumer = new TripLifecycleConsumer(
-      new SeatPlanRepository(inventoryDs),
+      new SeatPlanRepository(),
       inventoryUow,
       inventoryOutbox,
       new AvailabilityPublisher(
         inventoryOutbox,
-        new AvailabilityCountsRepository(inventoryDs),
+        new AvailabilityCountsRepository(),
       ),
     );
 
@@ -493,7 +493,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       expect(await cacheAside.get(availKey)).toBe(1);
     }
 
-    const holdCoreRepo = new HoldCoreRepository(inventoryDs);
+    const holdCoreRepo = new HoldCoreRepository();
 
     const bookingInit = new DataSourceInitializer(bookingDs);
     const bookingUow = new TypeOrmUnitOfWork(bookingInit);
@@ -1201,8 +1201,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     const card0 = toTicketCard(feeCardRows[0].ticket, new Date());
     expect(card0.refundStatus).toBe('In Progress');
     expect(card0.refundDate).toBe('Pending');
-    expect(card0.actions.share).toBe(false);
-    expect(card0.actions.download).toBe(false);
+    expect(card0.allowedActions.share).toBe(false);
+    expect(card0.allowedActions.download).toBe(false);
 
     // BOOK-4 confirm on voided ticket refuses with TRIP_CANCELLED
     await expect(

@@ -108,7 +108,7 @@ export class RefundAttemptRepository {
     stripeRefundId: string,
     stripeStatus: string,
     stripeResponse: Record<string, unknown> | null,
-    _workerId: string,
+    workerId: string,
   ): Promise<boolean> {
     const em = entityManagerOf(ctx);
     const result = await em

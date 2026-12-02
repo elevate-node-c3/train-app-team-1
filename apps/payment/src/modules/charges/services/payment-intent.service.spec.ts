@@ -123,6 +123,7 @@ describe('PaymentIntentService durable recovery', () => {
       currency: 'EGP',
       status: 'started',
       stripePaymentMethodId: null,
+    refundBlocked: false,
     };
     repository = repositories();
     stripe = stripeClient();

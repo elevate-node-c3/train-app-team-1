@@ -122,6 +122,7 @@ describe('ChargeWebhookService durable inbox', () => {
       currency: 'EGP',
       status: 'started',
       stripePaymentIntentId: 'pi_1',
+    refundBlocked: false,
     };
     events = eventRepository();
     charges = chargeRepository();

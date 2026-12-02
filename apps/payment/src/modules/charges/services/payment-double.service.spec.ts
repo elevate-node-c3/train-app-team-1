@@ -69,6 +69,7 @@ describe('PaymentDoubleService', () => {
               cardBrand: input.cardBrand,
               cardLast4: input.cardLast4,
               stripePaymentMethodId: input.stripePaymentMethodId,
+              refundBlocked: false,
             };
           }
         },
@@ -374,6 +375,7 @@ describe('PaymentDoubleService.refund', () => {
   const CHARGE = '00000000-0000-4000-8000-000000000011';
   const STARTED_ONLY = '00000000-0000-4000-8000-000000000012';
   const STARTED_CHARGE = '00000000-0000-4000-8000-000000000013';
+  const ACCOUNT = '00000000-0000-4000-8000-000000000014';
 
   let charges: Charge[];
   let repository: {
@@ -392,6 +394,7 @@ describe('PaymentDoubleService.refund', () => {
         currency: 'EGP',
         status: 'succeeded',
         stripePaymentMethodId: null,
+        refundBlocked: false,
       },
       {
         id: STARTED_CHARGE,
@@ -401,6 +404,7 @@ describe('PaymentDoubleService.refund', () => {
         currency: 'EGP',
         status: 'started',
         stripePaymentMethodId: null,
+        refundBlocked: false,
       },
     ];
     repository = {
@@ -436,6 +440,7 @@ describe('PaymentDoubleService.refund', () => {
       overrides.bookingReference === STARTED_ONLY ? STARTED_CHARGE : CHARGE,
     idempotencyKey: `booking:${overrides.bookingReference ?? BOOKING}:refund`,
     amountPiastres: overrides.amountPiastres ?? 6955,
+    accountId: ACCOUNT,
   });
 
   it('refunds the whole locked total, booking fee included', async () => {

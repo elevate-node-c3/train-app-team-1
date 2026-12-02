@@ -5,6 +5,7 @@ import { StripeWebhookController } from './controllers/stripe-webhook.controller
 import type { SavedCardsService } from './services/saved-cards.service.js';
 import { StripeService } from './services/stripe.service.js';
 import type { DataSource } from 'typeorm';
+import type { RefundWebhookService } from '../charges/services/refund-webhook.service.js';
 import type { ChargeWebhookService } from '../charges/services/charge-webhook.service.js';
 
 describe('StripeWebhookController', () => {
@@ -23,6 +24,7 @@ describe('StripeWebhookController', () => {
       { constructEvent } as unknown as StripeService,
       { handleWebhookEvent } as unknown as SavedCardsService,
       { record: vi.fn() } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
     );
 
     await expect(
@@ -42,6 +44,7 @@ describe('StripeWebhookController', () => {
       { constructEvent } as unknown as StripeService,
       { handleWebhookEvent } as unknown as SavedCardsService,
       { record: vi.fn() } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
     );
 
     await expect(
@@ -61,6 +64,7 @@ describe('StripeWebhookController', () => {
       service,
       {} as SavedCardsService,
       { record } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
     );
     const payload = JSON.stringify({
       id: 'evt_verified',
@@ -108,6 +112,7 @@ describe('StripeWebhookController', () => {
       {
         record: vi.fn().mockRejectedValue(error),
       } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
     );
     await expect(
       controller.handleStripeWebhook(

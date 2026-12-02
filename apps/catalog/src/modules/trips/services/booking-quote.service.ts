@@ -109,6 +109,8 @@ export class BookingQuoteService {
             {
               field: `legs[${index}].tripId`,
               rejectedValue: leg.tripId,
+              issueKey: 'ISSUE_TRIP_CANCELLED_BY_ENR',
+              actionKey: 'ACTION_PICK_ANOTHER_TRAIN',
             },
           ]);
         }

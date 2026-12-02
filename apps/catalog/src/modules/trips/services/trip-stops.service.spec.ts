@@ -23,6 +23,8 @@ const row = (overrides: Partial<TripStopRow> = {}): TripStopRow => ({
   stationNameAr: 'رمسيس',
   arrivalAt: null,
   departureAt: new Date('2026-06-20T03:00:00Z'),
+  arrivalDelayMinutes: 0,
+  departureDelayMinutes: 0,
   ...overrides,
 });
 

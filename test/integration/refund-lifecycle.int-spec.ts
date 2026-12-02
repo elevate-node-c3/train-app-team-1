@@ -84,7 +84,7 @@ const STRIPE_STATUS = {
   pending: 'pending',
   succeeded: 'succeeded',
   failed: 'failed',
-} satisfies Record<'pending' | 'succeeded' | 'failed', Stripe.Refund.Status>;
+} satisfies Record<'pending' | 'succeeded' | 'failed', Stripe.Refund['status']>;
 
 const BOOKING = randomUUID();
 const OWNER = randomUUID();
@@ -104,7 +104,7 @@ interface StoredRefund {
   object: 'refund';
   amount: number;
   currency: string;
-  status: Stripe.Refund.Status;
+  status: Stripe.Refund['status'];
   metadata: Record<string, string>;
   charge: string;
   failure_reason?: string;
@@ -113,7 +113,7 @@ interface StoredRefund {
 interface StripeHarness {
   service: StripeService;
   client: any;
-  status: Stripe.Refund.Status;
+  status: Stripe.Refund['status'];
   created: Array<{ key: string; params: any; object: StoredRefund }>;
   byKey: Map<string, StoredRefund>;
   byId: Map<string, StoredRefund>;
@@ -207,7 +207,7 @@ function stripeRefundFixture(
     attemptId: string;
     ticketId?: string | null;
     amount?: number;
-    status: Stripe.Refund.Status;
+    status: Stripe.Refund['status'];
     failureReason?: string;
   },
 ): Stripe.Refund {

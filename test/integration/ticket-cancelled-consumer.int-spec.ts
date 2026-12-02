@@ -1,3 +1,4 @@
+import type { RefundService } from '../../apps/payment/src/modules/charges/services/refund.service.js';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DataSource } from 'typeorm';
@@ -100,7 +101,7 @@ beforeEach(async () => {
     {} as ChargeCardRepository,
     {} as PaymentIntentService,
   );
-  consumer = new TicketCancelledConsumer(repository, paymentDouble);
+  consumer = new TicketCancelledConsumer(repository, paymentDouble as unknown as RefundService);
 });
 
 afterAll(async () => {
