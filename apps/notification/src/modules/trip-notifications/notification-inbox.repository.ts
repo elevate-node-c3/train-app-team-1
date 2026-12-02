@@ -10,6 +10,10 @@ import type {
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 
+import {
+  DeliveryFailureEntity,
+  type DeliveryChannel,
+} from './entities/delivery-failure.entity.js';
 import { DevicePushTokenEntity } from './entities/device-push-token.entity.js';
 import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
@@ -29,6 +33,8 @@ export class NotificationInboxRepository {
     private readonly reminders: Repository<TripReminderEntity>,
     @InjectRepository(DevicePushTokenEntity)
     private readonly tokens: Repository<DevicePushTokenEntity>,
+    @InjectRepository(DeliveryFailureEntity)
+    private readonly failures: Repository<DeliveryFailureEntity>,
   ) {}
 
   async recordInboxEntry(
@@ -148,6 +154,56 @@ export class NotificationInboxRepository {
       ),
     );
     return rows.map((row) => row.token);
+  }
+
+  /**
+   * Records a channel that failed, for an operator to see alongside the dead
+   * letters (PLAT-4). Deliberately outside any caller transaction: the write
+   * that failed is being rolled back, and this record must survive it.
+   */
+  async recordDeliveryFailure(input: {
+    dedupKey: string;
+    accountId: string;
+    channel: DeliveryChannel;
+    kind: string;
+    errorMessage: string;
+  }): Promise<void> {
+    await this.failures.query(
+      `INSERT INTO notification_delivery_failure
+         (id, dedup_key, account_id, channel, kind, error_message)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (dedup_key, channel) DO UPDATE
+         SET attempts = notification_delivery_failure.attempts + 1,
+             error_message = EXCLUDED.error_message,
+             last_failed_at = now()`,
+      [
+        randomUUID(),
+        input.dedupKey,
+        input.accountId,
+        input.channel,
+        input.kind,
+        input.errorMessage.slice(0, 1000),
+      ],
+    );
+  }
+
+  /** Newest first; PLAT-4 surfaces these next to the dead letters. */
+  async listDeliveryFailures(limit = 50): Promise<DeliveryFailureEntity[]> {
+    return this.failures.find({
+      order: { lastFailedAt: 'DESC' },
+      take: Math.min(Math.max(limit, 1), 200),
+    });
+  }
+
+  /**
+   * Clears the record once the channel finally succeeded, so the operator view
+   * shows what is still broken rather than everything that ever broke.
+   */
+  async clearDeliveryFailures(dedupKey: string): Promise<void> {
+    await this.failures.query(
+      'DELETE FROM notification_delivery_failure WHERE dedup_key = $1',
+      [dedupKey],
+    );
   }
 
   async hasInboxDedupKey(dedupKey: string): Promise<boolean> {
@@ -337,6 +393,7 @@ export class NotificationInboxRepository {
       await this.reminders.query(
         `UPDATE trip_reminder
             SET remind_at = $3::timestamptz + ($4 * interval '1 minute'),
+                attempts = attempts + 1,
                 updated_at = now()
           WHERE id IN (
             SELECT id FROM trip_reminder
@@ -348,6 +405,7 @@ export class NotificationInboxRepository {
          RETURNING id, booking_reference AS "bookingReference",
                    ticket_id AS "ticketId", trip_id AS "tripId",
                    account_id AS "accountId", lead_hours AS "leadHours",
+                   attempts,
                    booking_code AS "bookingCode",
                    origin_name_en AS "originNameEn",
                    origin_name_ar AS "originNameAr",
@@ -365,6 +423,20 @@ export class NotificationInboxRepository {
     await this.reminders.query(
       `UPDATE trip_reminder
           SET status = 'sent', sent_at = now(), updated_at = now()
+        WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /**
+   * Terminal: this reminder has used up its attempts and will not be tried
+   * again. Without it a reminder whose delivery kept failing leased itself
+   * forever and was never recorded as failed anywhere.
+   */
+  async markReminderFailed(id: string): Promise<void> {
+    await this.reminders.query(
+      `UPDATE trip_reminder
+          SET status = 'failed', updated_at = now()
         WHERE id = $1`,
       [id],
     );

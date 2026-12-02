@@ -87,13 +87,26 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
 
     const content = renderBookingConfirmedEmail(payload, recipient.language);
 
-    await this.emails.send({
-      to: recipient.email,
-      subject: content.subject,
-      text: content.text,
-      html: content.html,
-      attachments,
-    });
+    try {
+      await this.emails.send({
+        to: recipient.email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+        attachments,
+      });
+    } catch (error: unknown) {
+      await this.outcomes?.noteFailure(
+        {
+          accountId: payload.accountId,
+          dedupKey: `booking_confirmed:${payload.bookingReference}`,
+          kind: 'BOOKING_CONFIRMED',
+        },
+        'email',
+        error,
+      );
+      throw error;
+    }
 
     if (this.inbox) {
       await this.inbox.seedRemindersForBooking(

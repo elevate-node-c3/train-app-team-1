@@ -47,6 +47,7 @@ import { NotificationInboxEntity } from '../../apps/notification/src/modules/tri
 import { PushDeliveryEntity } from '../../apps/notification/src/modules/trip-notifications/entities/push-delivery.entity.js';
 import { TripReminderEntity } from '../../apps/notification/src/modules/trip-notifications/entities/trip-reminder.entity.js';
 import { DevicePushTokenEntity } from '../../apps/notification/src/modules/trip-notifications/entities/device-push-token.entity.js';
+import { DeliveryFailureEntity } from '../../apps/notification/src/modules/trip-notifications/entities/delivery-failure.entity.js';
 import { TravellerProfileEntity } from '../../apps/notification/src/modules/profile-completed/entities/traveller-profile.entity.js';
 import { NotificationInboxRepository } from '../../apps/notification/src/modules/trip-notifications/notification-inbox.repository.js';
 import { PushSimulatorService } from '../../apps/notification/src/modules/trip-notifications/push-simulator.js';
@@ -176,6 +177,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
         PushDeliveryEntity,
         TripReminderEntity,
         TravellerProfileEntity,
+        DevicePushTokenEntity,
+        DeliveryFailureEntity,
       ],
     });
     await notificationDs.initialize();
@@ -190,7 +193,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     await truncateBooking(bookingDs);
     await truncatePayment(paymentDs);
     await notificationDs.query(
-      'TRUNCATE TABLE trip_reminder, push_delivery, notification_inbox, traveller_profile, outbox_event, processed_event',
+      'TRUNCATE TABLE trip_reminder, push_delivery, notification_inbox, device_push_token, notification_delivery_failure, traveller_profile, outbox_event, processed_event',
     );
   });
 
@@ -604,6 +607,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       notificationDs.getRepository(PushDeliveryEntity),
       notificationDs.getRepository(TripReminderEntity),
       notificationDs.getRepository(DevicePushTokenEntity),
+      notificationDs.getRepository(DeliveryFailureEntity),
     );
     const emailsSent: { to: string; subject: string; text: string }[] = [];
     const emailSenderStub = {

@@ -45,9 +45,11 @@ export class RefundCompletedConsumer implements EventHandlerPort {
 
     const recipient = await this.recipients.recipientFor(payload.accountId);
 
+    const dedupKey = `refund_completed:${payload.refundId}`;
+
     await this.outcomes.record({
       accountId: payload.accountId,
-      dedupKey: `refund_completed:${payload.refundId}`,
+      dedupKey,
       kind: 'REFUND_COMPLETED',
       language: recipient.language,
       copy: renderRefundCompletedInboxCopy(payload, recipient.language),
@@ -60,12 +62,21 @@ export class RefundCompletedConsumer implements EventHandlerPort {
     });
 
     const content = renderRefundCompletedEmail(payload, recipient.language);
-    await this.emails.send({
-      to: recipient.email,
-      subject: content.subject,
-      text: content.text,
-      html: content.html,
-    });
+    try {
+      await this.emails.send({
+        to: recipient.email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+    } catch (error: unknown) {
+      await this.outcomes.noteFailure(
+        { accountId: payload.accountId, dedupKey, kind: 'REFUND_COMPLETED' },
+        'email',
+        error,
+      );
+      throw error;
+    }
 
     this.logger.log(
       `Refund-completed email sent to ${maskEmail(recipient.email)} for booking ${payload.bookingReference} (event ${envelope.id})`,

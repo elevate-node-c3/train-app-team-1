@@ -10,7 +10,10 @@ import { TicketCancelledConsumer } from './ticket-cancelled.consumer.js';
 
 /** The inbox and push write is BookingOutcomeNotificationsService's own
  * concern, with its own spec; here it only has to be present. */
-const outcomesStub = () => ({ record: vi.fn().mockResolvedValue(true) });
+const outcomesStub = () => ({
+  record: vi.fn().mockResolvedValue(true),
+  noteFailure: vi.fn().mockResolvedValue(undefined),
+});
 
 const PAYLOAD: TicketCancelledPayloadV1 = {
   ticketId: 'ticket-1',

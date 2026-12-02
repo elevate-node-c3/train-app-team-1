@@ -2,7 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { NotificationInboxRepository } from '../notification-inbox.repository.js';
 import type { BookingOutcomeNotificationsService } from './booking-outcome-notifications.service.js';
-import { ReminderDispatchService } from './reminder-dispatch.service.js';
+import {
+  REMINDER_MAX_ATTEMPTS,
+  ReminderDispatchService,
+} from './reminder-dispatch.service.js';
 
 const ACCOUNT = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
 
@@ -15,6 +18,7 @@ function reminder(overrides: Record<string, unknown> = {}) {
     tripId: 'trip-1',
     accountId: ACCOUNT,
     leadHours: 24,
+    attempts: 1,
     originNameEn: 'El Raml Station',
     originNameAr: 'محطة الرمل',
     destinationNameEn: 'Ramsis Station',
@@ -29,6 +33,7 @@ function harness(due: Record<string, unknown>[], language: 'ar' | 'en' = 'en') {
   const repository = {
     claimDueReminders: vi.fn(async () => due),
     markReminderSent: vi.fn(async () => {}),
+    markReminderFailed: vi.fn(async () => {}),
   } as unknown as NotificationInboxRepository;
 
   const recipients = {
@@ -40,6 +45,7 @@ function harness(due: Record<string, unknown>[], language: 'ar' | 'en' = 'en') {
   const emails = { send: vi.fn(async () => {}) };
   const outcomes = {
     record: vi.fn(async () => true),
+    noteFailure: vi.fn(async () => {}),
   } as unknown as BookingOutcomeNotificationsService;
 
   const service = new ReminderDispatchService(
@@ -132,6 +138,39 @@ describe('ReminderDispatchService', () => {
     expect(emails.send).not.toHaveBeenCalled();
     // Marked sent so it stops coming due forever; it could never be rendered.
     expect(repository.markReminderSent).toHaveBeenCalledWith('reminder-1');
+  });
+
+  it('retires a reminder once its attempts are used up', async () => {
+    const { service, repository, emails, outcomes } = harness([
+      reminder({ attempts: REMINDER_MAX_ATTEMPTS }),
+    ]);
+    (emails.send as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('SMTP down'),
+    );
+
+    await service.runOnce();
+
+    // The email failure is visible to an operator, and it stops coming due.
+    expect(outcomes.noteFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'TRIP_REMINDER_24H' }),
+      'email',
+      expect.any(Error),
+    );
+    expect(repository.markReminderFailed).toHaveBeenCalledWith('reminder-1');
+    expect(repository.markReminderSent).not.toHaveBeenCalled();
+  });
+
+  it('keeps retrying while attempts remain', async () => {
+    const { service, repository, emails } = harness([
+      reminder({ attempts: REMINDER_MAX_ATTEMPTS - 1 }),
+    ]);
+    (emails.send as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error('SMTP down'),
+    );
+
+    await service.runOnce();
+
+    expect(repository.markReminderFailed).not.toHaveBeenCalled();
   });
 
   it('reports nothing to do when no reminder is due', async () => {

@@ -12,18 +12,32 @@ import type { UnreadCountService } from './unread-count.service.js';
 
 const ACCOUNT = 'cccccccc-cccc-cccc-cccc-cccccccccccc';
 
-function harness(options: { inserted?: boolean } = {}) {
+function harness(
+  options: {
+    inserted?: boolean;
+    inboxThrows?: Error;
+    pushThrows?: Error;
+  } = {},
+) {
   const order: string[] = [];
   const repository = {
     recordInboxEntry: vi.fn(async () => {
       order.push('inbox');
+      if (options.inboxThrows) throw options.inboxThrows;
       return options.inserted ?? true;
+    }),
+    recordDeliveryFailure: vi.fn(async () => {
+      order.push('record-failure');
+    }),
+    clearDeliveryFailures: vi.fn(async () => {
+      order.push('clear-failures');
     }),
   } as unknown as NotificationInboxRepository;
 
   const push = {
     sendInTx: vi.fn(async () => {
       order.push('push');
+      if (options.pushThrows) throw options.pushThrows;
       return true;
     }),
   } as unknown as PushSimulatorService;
@@ -31,9 +45,14 @@ function harness(options: { inserted?: boolean } = {}) {
   const unitOfWork = {
     withTransaction: async (fn: (ctx: unknown) => Promise<unknown>) => {
       order.push('tx-open');
-      const result = await fn({});
-      order.push('tx-commit');
-      return result;
+      try {
+        const result = await fn({});
+        order.push('tx-commit');
+        return result;
+      } catch (error: unknown) {
+        order.push('tx-rollback');
+        throw error;
+      }
     },
   };
 
@@ -76,6 +95,7 @@ describe('BookingOutcomeNotificationsService', () => {
       'push',
       'tx-commit',
       'invalidate',
+      'clear-failures',
     ]);
   });
 
@@ -97,6 +117,81 @@ describe('BookingOutcomeNotificationsService', () => {
 
     // Nothing was written, so nothing is stale.
     expect(unread.invalidate).not.toHaveBeenCalled();
+  });
+
+  it('records the inbox failure for an operator, then rethrows', async () => {
+    const { service, repository, order } = harness({
+      inboxThrows: new Error('connection terminated'),
+    });
+
+    await expect(service.record(request)).rejects.toThrow(
+      'connection terminated',
+    );
+
+    expect(repository.recordDeliveryFailure).toHaveBeenCalledWith({
+      dedupKey: request.dedupKey,
+      accountId: ACCOUNT,
+      channel: 'inbox',
+      kind: 'TICKET_CANCELLED',
+      errorMessage: 'connection terminated',
+    });
+    // Recorded after the rollback, so the record is not rolled back with it.
+    expect(order.indexOf('record-failure')).toBeGreaterThan(
+      order.indexOf('tx-rollback'),
+    );
+  });
+
+  it('names push as the failing channel when push is what threw', async () => {
+    const { service, repository } = harness({
+      pushThrows: new Error('push store unavailable'),
+    });
+
+    await expect(service.record(request)).rejects.toThrow(
+      'push store unavailable',
+    );
+
+    expect(repository.recordDeliveryFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ channel: 'push' }),
+    );
+  });
+
+  it('clears an earlier failure once both channels are through', async () => {
+    const { service, repository } = harness();
+
+    await service.record(request);
+
+    expect(repository.clearDeliveryFailures).toHaveBeenCalledWith(
+      request.dedupKey,
+    );
+  });
+
+  it('never lets recording a failure hide the failure itself', async () => {
+    const { service, repository } = harness({
+      inboxThrows: new Error('the real failure'),
+    });
+    (
+      repository.recordDeliveryFailure as unknown as ReturnType<typeof vi.fn>
+    ).mockRejectedValueOnce(new Error('failure table is gone too'));
+
+    // The caller must still see the original error, not the bookkeeping one.
+    await expect(service.record(request)).rejects.toThrow('the real failure');
+  });
+
+  it('records an email failure a caller reports', async () => {
+    const { service, repository } = harness();
+
+    await service.noteFailure(
+      { accountId: ACCOUNT, dedupKey: 'd', kind: 'TICKET_CANCELLED' },
+      'email',
+      new Error('SMTP unavailable'),
+    );
+
+    expect(repository.recordDeliveryFailure).toHaveBeenCalledWith(
+      expect.objectContaining({
+        channel: 'email',
+        errorMessage: 'SMTP unavailable',
+      }),
+    );
   });
 });
 

@@ -48,29 +48,40 @@ export class BookingOutcomeNotificationsService {
   /** False when this event already produced an entry for this account. */
   async record(input: BookingOutcomeNotification): Promise<boolean> {
     let inserted = false;
+    // Names the channel that threw, since the transaction rolls both back.
+    let failedChannel: 'inbox' | 'push' = 'inbox';
 
-    await this.unitOfWork.withTransaction(async (ctx) => {
-      inserted = await this.repository.recordInboxEntry(ctx, {
-        accountId: input.accountId,
-        dedupKey: input.dedupKey,
-        kind: input.kind,
-        titleEn: input.copy.titleEn,
-        titleAr: input.copy.titleAr,
-        bodyEn: input.copy.bodyEn,
-        bodyAr: input.copy.bodyAr,
-        metadata: input.metadata,
-      });
+    try {
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        failedChannel = 'inbox';
+        inserted = await this.repository.recordInboxEntry(ctx, {
+          accountId: input.accountId,
+          dedupKey: input.dedupKey,
+          kind: input.kind,
+          titleEn: input.copy.titleEn,
+          titleAr: input.copy.titleAr,
+          bodyEn: input.copy.bodyEn,
+          bodyAr: input.copy.bodyAr,
+          metadata: input.metadata,
+        });
 
-      await this.push.sendInTx(ctx, {
-        accountId: input.accountId,
-        dedupKey: input.dedupKey,
-        kind: input.kind,
-        language: input.language,
-        title: input.copy.pushTitle,
-        body: input.copy.pushBody,
-        data: input.metadata,
+        failedChannel = 'push';
+        await this.push.sendInTx(ctx, {
+          accountId: input.accountId,
+          dedupKey: input.dedupKey,
+          kind: input.kind,
+          language: input.language,
+          title: input.copy.pushTitle,
+          body: input.copy.pushBody,
+          data: input.metadata,
+        });
       });
-    });
+    } catch (error: unknown) {
+      // Rethrown so the consumer retries with backoff; recorded first so an
+      // operator can see the channel even if it never succeeds (PLAT-4).
+      await this.noteFailure(input, failedChannel, error);
+      throw error;
+    }
 
     if (inserted) {
       // After the commit: inside it, this would cache the pre-write count.
@@ -80,6 +91,43 @@ export class BookingOutcomeNotificationsService {
       );
     }
 
+    // Both channels are through, so an earlier failure of theirs is history.
+    await this.repository.clearDeliveryFailures(input.dedupKey);
+
     return inserted;
+  }
+
+  /**
+   * Records a channel an operator should see. Callers that send the email
+   * themselves use this for it; never let recording a failure mask the
+   * failure itself.
+   */
+  async noteFailure(
+    input: Pick<
+      BookingOutcomeNotification,
+      'accountId' | 'dedupKey' | 'kind'
+    >,
+    channel: 'email' | 'push' | 'inbox',
+    error: unknown,
+  ): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    try {
+      await this.repository.recordDeliveryFailure({
+        dedupKey: input.dedupKey,
+        accountId: input.accountId,
+        channel,
+        kind: input.kind,
+        errorMessage: message,
+      });
+    } catch (recordError: unknown) {
+      this.logger.error(
+        `Could not record the ${channel} failure for ${input.dedupKey}: ${
+          recordError instanceof Error ? recordError.message : 'unknown'
+        }`,
+      );
+    }
+    this.logger.warn(
+      `${channel} delivery failed for ${input.kind} (${input.dedupKey}): ${message}`,
+    );
   }
 }

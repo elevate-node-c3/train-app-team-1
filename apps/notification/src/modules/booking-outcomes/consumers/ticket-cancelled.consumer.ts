@@ -34,9 +34,11 @@ export class TicketCancelledConsumer implements EventHandlerPort {
     const payload = parseTicketCancelledEvent(envelope);
     const recipient = await this.recipients.recipientFor(payload.accountId);
 
+    const dedupKey = `ticket_cancelled:${payload.ticketId}`;
+
     await this.outcomes.record({
       accountId: payload.accountId,
-      dedupKey: `ticket_cancelled:${payload.ticketId}`,
+      dedupKey,
       kind: 'TICKET_CANCELLED',
       language: recipient.language,
       copy: renderTicketCancelledInboxCopy(payload, recipient.language),
@@ -48,12 +50,21 @@ export class TicketCancelledConsumer implements EventHandlerPort {
     });
 
     const content = renderTicketCancelledEmail(payload, recipient.language);
-    await this.emails.send({
-      to: recipient.email,
-      subject: content.subject,
-      text: content.text,
-      html: content.html,
-    });
+    try {
+      await this.emails.send({
+        to: recipient.email,
+        subject: content.subject,
+        text: content.text,
+        html: content.html,
+      });
+    } catch (error: unknown) {
+      await this.outcomes.noteFailure(
+        { accountId: payload.accountId, dedupKey, kind: 'TICKET_CANCELLED' },
+        'email',
+        error,
+      );
+      throw error;
+    }
 
     this.logger.log(
       `Cancellation notified to ${maskEmail(recipient.email)} for booking ${payload.bookingReference} (event ${envelope.id})`,

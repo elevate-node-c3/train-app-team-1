@@ -11,6 +11,13 @@ import { BookingOutcomeNotificationsService } from './booking-outcome-notificati
 export const REMINDER_BATCH_SIZE = 50;
 
 /**
+ * After this many leased attempts a reminder is retired rather than retried
+ * forever. The lease already spaces the attempts out, so this is the backoff's
+ * end, and the failure is recorded for an operator (PLAT-4).
+ */
+export const REMINDER_MAX_ATTEMPTS = 5;
+
+/**
  * Sends the reminders TA-112 scheduled. Its rows were seeded but nothing ever
  * fired them, so no traveller had been reminded of anything.
  *
@@ -38,16 +45,36 @@ export class ReminderDispatchService {
       try {
         await this.send(reminder);
       } catch (error: unknown) {
-        // The lease expires and this reminder comes due again.
-        this.logger.warn(
-          `Reminder ${reminder.id} failed, will come due again: ${
-            error instanceof Error ? error.message : String(error)
-          }`,
-        );
+        await this.noteAttemptFailed(reminder, error);
       }
     }
 
     return due.length;
+  }
+
+  /**
+   * The backoff's end. The lease already spaced the attempts out; once they are
+   * used up the reminder is retired so it stops coming due forever, and the
+   * channel that failed is already recorded for an operator (PLAT-4).
+   */
+  private async noteAttemptFailed(
+    reminder: { id: string; attempts?: number },
+    error: unknown,
+  ): Promise<void> {
+    const message = error instanceof Error ? error.message : String(error);
+    const attempts = reminder.attempts ?? 1;
+
+    if (attempts >= REMINDER_MAX_ATTEMPTS) {
+      await this.repository.markReminderFailed(reminder.id);
+      this.logger.error(
+        `Reminder ${reminder.id} gave up after ${attempts} attempts: ${message}`,
+      );
+      return;
+    }
+
+    this.logger.warn(
+      `Reminder ${reminder.id} failed on attempt ${attempts}, will come due again: ${message}`,
+    );
   }
 
   private async send(
@@ -112,11 +139,22 @@ export class ReminderDispatchService {
       },
     });
 
-    await this.emails.send({
-      to: recipient.email,
-      subject: copy.pushTitle,
-      text: copy.pushBody,
-    });
+    const failureRef = {
+      accountId: reminder.accountId,
+      dedupKey: `trip_reminder:${reminder.ticketId}:${leadHours}`,
+      kind,
+    };
+
+    try {
+      await this.emails.send({
+        to: recipient.email,
+        subject: copy.pushTitle,
+        text: copy.pushBody,
+      });
+    } catch (error: unknown) {
+      await this.outcomes.noteFailure(failureRef, 'email', error);
+      throw error;
+    }
 
     await this.repository.markReminderSent(reminder.id);
 

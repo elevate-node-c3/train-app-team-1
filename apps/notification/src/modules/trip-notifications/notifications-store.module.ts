@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { TypeOrmUnitOfWork } from '@app/common/persistence/typeorm-unit-of-work.js';
 import { UNIT_OF_WORK } from '@app/common/persistence/unit-of-work.port.js';
 
+import { DeliveryFailureEntity } from './entities/delivery-failure.entity.js';
 import { DevicePushTokenEntity } from './entities/device-push-token.entity.js';
 import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
@@ -20,6 +21,7 @@ import { UnreadCountService } from './services/unread-count.service.js';
       PushDeliveryEntity,
       TripReminderEntity,
       DevicePushTokenEntity,
+      DeliveryFailureEntity,
     ]),
   ],
   providers: [

@@ -36,6 +36,10 @@ export class TripReminderEntity {
   @Column({ name: 'lead_hours', type: 'integer', default: 24 })
   leadHours!: 24 | 2;
 
+  /** Leased attempts so far; past the cap the reminder is retired as failed. */
+  @Column({ name: 'attempts', type: 'integer', default: 0 })
+  attempts!: number;
+
   /** Denormalised from booking.confirmed: a reminder calls no other service. */
   @Column({ name: 'booking_code', type: 'text', nullable: true })
   bookingCode!: string | null;

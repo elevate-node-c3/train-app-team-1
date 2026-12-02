@@ -126,6 +126,12 @@ export type BookingRefundedReasonKey =
   | 'REASON_NO_SEATS_AFTER_LATE_PAYMENT'
   | 'REASON_TRIP_CANCELLED_BY_ENR';
 
+// Notification compares the reason as a value, not only as a type.
+export const REASON_NO_SEATS_AFTER_LATE_PAYMENT: BookingRefundedReasonKey =
+  'REASON_NO_SEATS_AFTER_LATE_PAYMENT';
+export const REASON_TRIP_CANCELLED_BY_ENR: BookingRefundedReasonKey =
+  'REASON_TRIP_CANCELLED_BY_ENR';
+
 export interface BookingRefundedPayloadV1 {
   bookingReference: string;
   /** Additive: lets notification resolve the traveller's address. */
