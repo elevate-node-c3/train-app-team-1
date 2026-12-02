@@ -9,6 +9,7 @@ import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
 import { NotificationInboxRepository } from './notification-inbox.repository.js';
 import { PushSimulatorService } from './push-simulator.js';
+import { BookingOutcomeNotificationsService } from './services/booking-outcome-notifications.service.js';
 import { DevicePushTokenService } from './services/device-push-token.service.js';
 import { UnreadCountService } from './services/unread-count.service.js';
 
@@ -26,6 +27,7 @@ import { UnreadCountService } from './services/unread-count.service.js';
     PushSimulatorService,
     UnreadCountService,
     DevicePushTokenService,
+    BookingOutcomeNotificationsService,
     TypeOrmUnitOfWork,
     { provide: UNIT_OF_WORK, useExisting: TypeOrmUnitOfWork },
   ],
@@ -34,6 +36,7 @@ import { UnreadCountService } from './services/unread-count.service.js';
     PushSimulatorService,
     UnreadCountService,
     DevicePushTokenService,
+    BookingOutcomeNotificationsService,
     UNIT_OF_WORK,
     TypeOrmUnitOfWork,
   ],

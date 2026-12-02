@@ -7,6 +7,8 @@ import type {
 } from '@app/messaging/consumer/event-handler.port.js';
 
 import { NotificationRecipientService } from '../notification-recipient.service.js';
+import { renderRefundCompletedInboxCopy } from '../../trip-notifications/booking-outcome-inbox.template.js';
+import { BookingOutcomeNotificationsService } from '../../trip-notifications/services/booking-outcome-notifications.service.js';
 import { NodemailerEmailSender } from '../../verification-emails/email-sender.js';
 import { parseRefundCompletedEvent } from '../booking-outcomes.parser.js';
 import { renderRefundCompletedEmail } from '../booking-outcome.template.js';
@@ -23,6 +25,7 @@ export class RefundCompletedConsumer implements EventHandlerPort {
   constructor(
     private readonly recipients: NotificationRecipientService,
     private readonly emails: NodemailerEmailSender,
+    private readonly outcomes: BookingOutcomeNotificationsService,
   ) {}
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
@@ -41,6 +44,21 @@ export class RefundCompletedConsumer implements EventHandlerPort {
     }
 
     const recipient = await this.recipients.recipientFor(payload.accountId);
+
+    await this.outcomes.record({
+      accountId: payload.accountId,
+      dedupKey: `refund_completed:${payload.refundId}`,
+      kind: 'REFUND_COMPLETED',
+      language: recipient.language,
+      copy: renderRefundCompletedInboxCopy(payload, recipient.language),
+      metadata: {
+        bookingReference: payload.bookingReference,
+        ticketId: payload.ticketId,
+        amountPiastres: payload.amountPiastres,
+        refundedAtCairoDate: payload.refundedAtCairoDate,
+      },
+    });
+
     const content = renderRefundCompletedEmail(payload, recipient.language);
     await this.emails.send({
       to: recipient.email,

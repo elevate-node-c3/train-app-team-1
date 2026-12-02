@@ -52,6 +52,7 @@ import { NotificationInboxRepository } from '../../apps/notification/src/modules
 import { PushSimulatorService } from '../../apps/notification/src/modules/trip-notifications/push-simulator.js';
 import { TripDisruptionNotificationsService } from '../../apps/notification/src/modules/trip-notifications/services/trip-disruption-notifications.service.js';
 import { UnreadCountService } from '../../apps/notification/src/modules/trip-notifications/services/unread-count.service.js';
+import { BookingOutcomeNotificationsService } from '../../apps/notification/src/modules/trip-notifications/services/booking-outcome-notifications.service.js';
 import { TripDisruptionNotificationsConsumer } from '../../apps/notification/src/modules/trip-notifications/trip-disruption-notifications.consumer.js';
 import { RefundCompletedConsumer as NotificationRefundCompletedConsumer } from '../../apps/notification/src/modules/booking-outcomes/consumers/refund-completed.consumer.js';
 import { TravellerProfileRepository } from '../../apps/notification/src/modules/profile-completed/traveller-profile.repository.js';
@@ -634,9 +635,17 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     const notificationDisruptionConsumer = new TripDisruptionNotificationsConsumer(
       notificationDisruptionService,
     );
+    // Real fan-out: this exercises the inbox entry and push alongside the email.
+    const bookingOutcomeNotifications = new BookingOutcomeNotificationsService(
+      inboxRepo,
+      new PushSimulatorService(inboxRepo),
+      notificationUow,
+      unreadCount,
+    );
     const notificationRefundCompletedConsumer = new NotificationRefundCompletedConsumer(
       recipientsService,
       emailSenderStub as never,
+      bookingOutcomeNotifications,
     );
 
     // 4. Test fee shares exactness via real TicketIssuerService (3 x 6550 EGP + 1376 fee = 21026)

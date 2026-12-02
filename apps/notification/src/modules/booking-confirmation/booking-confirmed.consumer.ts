@@ -9,6 +9,8 @@ import type {
 
 import { NotificationRecipientService } from '../booking-outcomes/notification-recipient.service.js';
 import { NotificationInboxRepository } from '../trip-notifications/notification-inbox.repository.js';
+import { renderBookingConfirmedInboxCopy } from '../trip-notifications/booking-outcome-inbox.template.js';
+import { BookingOutcomeNotificationsService } from '../trip-notifications/services/booking-outcome-notifications.service.js';
 import { NodemailerEmailSender } from '../verification-emails/email-sender.js';
 import { parseBookingConfirmedEvent } from './booking-confirmed.parser.js';
 import {
@@ -38,6 +40,7 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
     private readonly recipients: NotificationRecipientService,
     private readonly emails: NodemailerEmailSender,
     @Optional() private readonly inbox?: NotificationInboxRepository,
+    @Optional() private readonly outcomes?: BookingOutcomeNotificationsService,
   ) {}
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
@@ -56,6 +59,32 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
         cid: qrContentId(ticket.ticketNumber),
       })),
     );
+    const [first] = payload.tickets;
+    if (this.outcomes && first) {
+      await this.outcomes.record({
+        accountId: payload.accountId,
+        dedupKey: `booking_confirmed:${payload.bookingReference}`,
+        kind: 'BOOKING_CONFIRMED',
+        language: recipient.language,
+        copy: renderBookingConfirmedInboxCopy(
+          {
+            bookingCode: payload.bookingCode,
+            originStation: first.boarding.name,
+            destinationStation: first.alighting.name,
+            departureLocalDate: first.boarding.at.localDate,
+            ticketCount: payload.tickets.length,
+          },
+          recipient.language,
+        ),
+        // A lock screen is public: no QR payload, no passenger national ID.
+        metadata: {
+          bookingReference: payload.bookingReference,
+          bookingCode: payload.bookingCode,
+          ticketCount: payload.tickets.length,
+        },
+      });
+    }
+
     const content = renderBookingConfirmedEmail(payload, recipient.language);
 
     await this.emails.send({

@@ -359,6 +359,8 @@ function notificationRuntime() {
   const handler = new RefundCompletedConsumer(
     recipients as never,
     { send } as never,
+    // The inbox/push write has its own spec; this harness watches the email.
+    { record: vi.fn(async () => true) } as never,
   );
   const subscription = {
     eventType: REFUND_COMPLETED_EVENT_TYPE,

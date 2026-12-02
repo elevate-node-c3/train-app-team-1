@@ -1,4 +1,8 @@
 ﻿import { describe, expect, it, vi } from 'vitest';
+
+/** The inbox and push write is BookingOutcomeNotificationsService's own
+ * concern, with its own spec; here it only has to be present. */
+const outcomesStub = () => ({ record: vi.fn().mockResolvedValue(true) });
 import type { EventEnvelope } from '@app/contracts';
 import {
   TICKET_CANCELLED_EVENT_TYPE,
@@ -43,6 +47,7 @@ describe('TicketCancelledConsumer', () => {
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     const result = await consumer.handle(event());
@@ -70,6 +75,7 @@ describe('TicketCancelledConsumer', () => {
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await consumer.handle(event());
@@ -101,6 +107,7 @@ describe('TicketCancelledConsumer', () => {
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('recipient pending');
@@ -126,6 +133,7 @@ describe('TicketCancelledConsumer', () => {
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('SMTP unavailable');
@@ -146,6 +154,7 @@ describe('TicketCancelledConsumer', () => {
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await expect(
