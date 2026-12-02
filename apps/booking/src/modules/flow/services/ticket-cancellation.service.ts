@@ -98,16 +98,17 @@ export class TicketCancellationService {
           refundPiastres: prior.refundPiastres ?? 0,
         };
       }
-      if (ticket.status !== 'active') {
-        throw new BookingFlowError(ErrorCode.TICKET_ALREADY_CANCELLED);
-      }
-
+      // Answer a voided ticket with the real reason before the generic
+      // already-cancelled refusal.
       if (
         (typeof this.repository.isTripCancelled === 'function' &&
           (await this.repository.isTripCancelled(ticket.tripId))) ||
         (await this.clients?.isTripCancelled(ticket.tripId, correlationId))
       ) {
         throw new BookingFlowError(ErrorCode.TRIP_CANCELLED);
+      }
+      if (ticket.status !== 'active') {
+        throw new BookingFlowError(ErrorCode.TICKET_ALREADY_CANCELLED);
       }
 
       const quote = quoteCancellation({

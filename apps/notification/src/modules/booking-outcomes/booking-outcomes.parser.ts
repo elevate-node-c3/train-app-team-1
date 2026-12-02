@@ -12,6 +12,7 @@ import {
   type EventEnvelope,
   type RefundCompletedPayloadV1,
   type RefundScope,
+  type RefundSource,
   type TicketCancelledPayloadV1,
 } from '@app/contracts';
 import { PermanentEventError } from '@app/messaging/event-errors.js';
@@ -132,6 +133,7 @@ export function parseRefundCompletedEvent(
   const scope = record.scope;
   const attemptId = record.attemptId;
   const ticketId = record.ticketId;
+  const source = record.source;
   if (
     typeof record.refundId !== 'string' ||
     record.refundId.length === 0 ||
@@ -150,7 +152,11 @@ export function parseRefundCompletedEvent(
     !Number.isSafeInteger(record.amountPiastres) ||
     (record.amountPiastres as number) <= 0 ||
     !isCairoCivilDate(record.refundedAtCairoDate) ||
-    typeof record.reconciled !== 'boolean'
+    typeof record.reconciled !== 'boolean' ||
+    (source !== undefined &&
+      source !== 'ticket_cancellation' &&
+      source !== 'trip_cancellation' &&
+      source !== 'booking_refund')
   )
     invalid('Invalid payment.refund.completed payload.');
 
@@ -165,6 +171,7 @@ export function parseRefundCompletedEvent(
     amountPiastres: record.amountPiastres as number,
     refundedAtCairoDate: record.refundedAtCairoDate,
     reconciled: record.reconciled,
+    ...(source === undefined ? {} : { source: source as RefundSource }),
   };
 }
 

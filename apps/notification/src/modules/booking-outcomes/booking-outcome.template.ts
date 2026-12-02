@@ -215,9 +215,10 @@ const TICKET_CANCELLED_COPY: Readonly<
     refundCurrency: 'EGP',
   },
   ar: {
-    subject: (code) => `تأكيد إلغاء التذكرة`,
-    intro: (code) =>
-      `تم إلغاء تذكرتك بنجاح. تجد أدناه تفاصيل التذكرة ومبلغ الاسترداد المطلوب.`,
+    // The Arabic wording names no booking code, unlike the English.
+    subject: (_code) => 'تأكيد إلغاء التذكرة',
+    intro: (_code) =>
+      'تم إلغاء تذكرتك بنجاح. تجد أدناه تفاصيل التذكرة ومبلغ الاسترداد المطلوب.',
     seat: 'رقم المقعد',
     coach: 'رقم العربة',
     seatLabel: 'رقم المقعد',

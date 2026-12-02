@@ -4,14 +4,14 @@ import { firstValueFrom, timeout, type Observable } from 'rxjs';
 import type { Metadata } from '@grpc/grpc-js';
 import {
   createGrpcMetadataWithCaller,
-  decodeRefusal,
   grpcStatusException,
-  refusalHttpException,
+  refusalHttpExceptionFrom,
 } from '@app/common';
 import type {
   ListNotificationsRequest,
   ListNotificationsResponse,
   MarkNotificationReadResponse,
+  PushTokenResponse,
   UnreadCountResponse,
 } from '@app/contracts';
 
@@ -52,6 +52,24 @@ export class NotificationsGrpcClientService {
     );
   }
 
+  markAllRead(): Promise<UnreadCountResponse> {
+    return this.call((metadata, options) =>
+      this.client.markAllNotificationsRead({}, metadata, options),
+    );
+  }
+
+  registerPushToken(token: string): Promise<PushTokenResponse> {
+    return this.call((metadata, options) =>
+      this.client.registerPushToken({ token }, metadata, options),
+    );
+  }
+
+  removePushToken(token: string): Promise<PushTokenResponse> {
+    return this.call((metadata, options) =>
+      this.client.removePushToken({ token }, metadata, options),
+    );
+  }
+
   private async call<T>(
     invoke: (metadata: Metadata, options: { deadline: number }) => Observable<T>,
   ): Promise<T> {
@@ -69,10 +87,11 @@ export class NotificationsGrpcClientService {
   }
 
   private toHttpError(error: unknown): unknown {
-    const refusal = decodeRefusal(error);
-    if (refusal) {
-      return refusalHttpException(refusal.code, refusal.details);
-    }
+    // refusalHttpException takes the refusal itself; the shared helper decodes
+    // and builds in one step. Called with two arguments, this did not compile,
+    // which broke `nest build gateway` for the whole app.
+    const refusal = refusalHttpExceptionFrom(error);
+    if (refusal) return refusal;
     const code = (error as { code?: unknown }).code;
     if (typeof code === 'number') {
       this.logger.warn(`Notification call failed with gRPC status ${code}`);

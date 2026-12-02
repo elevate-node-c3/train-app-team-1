@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { BookingDraftEntity } from '../../draft/entities/booking-draft.entity.js';
 import { BookingConfirmationService } from './booking-confirmation.service.js';

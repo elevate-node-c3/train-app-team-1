@@ -3,6 +3,9 @@ import { CreateTravellerProfile1761314800000 } from './1761314800000-create-trav
 import { AddTravellerProfileEmail1797300000001 } from './1797300000001-add-traveller-profile-email.js';
 import { AddTravellerProfileLanguage1797500000001 } from './1797500000001-add-traveller-profile-language.js';
 import { NotificationInboxPushReminders1798000000005 } from './1798000000005-notification-inbox-push-reminders.js';
+import { Ta113PushTokensAndInboxKinds1798000000006 } from './1798000000006-ta113-push-tokens-and-inbox-kinds.js';
+import { Ta113ReminderDispatch1798000000007 } from './1798000000007-ta113-reminder-dispatch.js';
+import { Ta113DeliveryFailures1798000000008 } from './1798000000008-ta113-delivery-failures.js';
 
 /**
  * Explicit ordering. TypeORM also sorts by the class-name timestamp, but an
@@ -14,6 +17,9 @@ export const migrations = [
   AddTravellerProfileEmail1797300000001,
   AddTravellerProfileLanguage1797500000001,
   NotificationInboxPushReminders1798000000005,
+  Ta113PushTokensAndInboxKinds1798000000006,
+  Ta113ReminderDispatch1798000000007,
+  Ta113DeliveryFailures1798000000008,
 ];
 
 export {
@@ -22,4 +28,7 @@ export {
   AddTravellerProfileEmail1797300000001,
   AddTravellerProfileLanguage1797500000001,
   NotificationInboxPushReminders1798000000005,
+  Ta113PushTokensAndInboxKinds1798000000006,
+  Ta113ReminderDispatch1798000000007,
+  Ta113DeliveryFailures1798000000008,
 };

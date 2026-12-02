@@ -1,5 +1,6 @@
 import type { Channel, ConsumeMessage } from 'amqplib';
 import { describe, expect, it, vi } from 'vitest';
+
 import {
   REFUND_COMPLETED_EVENT_TYPE,
   REFUND_COMPLETED_VERSION,
@@ -20,6 +21,13 @@ import { BookingRefundedConsumer } from './booking-refunded.consumer.js';
 import { RefundCompletedConsumer } from './refund-completed.consumer.js';
 import { SeatsChangedConsumer } from './seats-changed.consumer.js';
 import { TicketCancelledConsumer } from './ticket-cancelled.consumer.js';
+
+/** The inbox and push write is BookingOutcomeNotificationsService's own
+ * concern, with its own spec; here it only has to be present. */
+const outcomesStub = () => ({
+  record: vi.fn().mockResolvedValue(true),
+  noteFailure: vi.fn().mockResolvedValue(undefined),
+});
 
 const PAYLOAD: RefundCompletedPayloadV1 = {
   refundId: 'refund-1',
@@ -57,6 +65,7 @@ function harness(language: 'en' | 'ar' = 'en') {
   const consumer = new RefundCompletedConsumer(
     recipients as never,
     sender as never,
+    outcomesStub() as never,
   );
   return { consumer, recipients, sender };
 }
@@ -176,6 +185,7 @@ describe('RefundCompletedConsumer', () => {
     const consumer = new RefundCompletedConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('recipient pending');
@@ -201,6 +211,7 @@ describe('RefundCompletedConsumer', () => {
     const consumer = new RefundCompletedConsumer(
       recipients as never,
       sender as never,
+      outcomesStub() as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('SMTP unavailable');
@@ -284,6 +295,7 @@ function runtime(send: (email: OutboundEmail) => Promise<void>) {
   const handler = new RefundCompletedConsumer(
     recipients as never,
     { send } as never,
+    outcomesStub() as never,
   );
   const subscriptions = createBookingOutcomeSubscriptions(
     {} as SeatsChangedConsumer,

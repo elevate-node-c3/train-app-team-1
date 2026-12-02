@@ -29,7 +29,6 @@ import {
   truncateInventory,
 } from './support/inventory-database.js';
 import {
-  occupationState,
   seedSoldSeat,
 } from './support/sold-seat-fixture.js';
 import { seedSixStopTrip, SIX_STOP_TRIP } from './support/inventory-fixture.js';
@@ -41,11 +40,14 @@ import {
   paymentDataSource,
   truncatePayment,
 } from './support/payment-database.js';
-import { PaymentDoubleService } from '../../apps/payment/src/modules/charges/services/payment-double.service.js';
+import { RefundAttemptEntity } from '../../apps/payment/src/modules/charges/entities/refund-attempt.entity.js';
+import { RefundEntity } from '../../apps/payment/src/modules/charges/entities/refund.entity.js';
 import { PaymentChargeRepository } from '../../apps/payment/src/modules/charges/repositories/payment-charge.repository.js';
+import { RefundAttemptRepository } from '../../apps/payment/src/modules/charges/repositories/refund-attempt.repository.js';
+import { RefundRepository } from '../../apps/payment/src/modules/charges/repositories/refund.repository.js';
+import { RefundService } from '../../apps/payment/src/modules/charges/services/refund.service.js';
 import { TicketCancelledConsumer as PaymentConsumer } from '../../apps/payment/src/modules/charges/consumers/ticket-cancelled.consumer.js';
 
-import { NodemailerEmailSender } from '../../apps/notification/src/modules/verification-emails/email-sender.js';
 import { TicketCancelledConsumer as NotificationConsumer } from '../../apps/notification/src/modules/booking-outcomes/consumers/ticket-cancelled.consumer.js';
 
 const OWNER = randomUUID();
@@ -96,6 +98,20 @@ beforeEach(async () => {
   await seedSoldSeat(inventoryDs, { bookingReference: BOOKING_REFERENCE, passengerRef: PASSENGER_REF, from: 0, to: 2 });
 });
 
+function paymentConsumerFor(
+  charges: PaymentChargeRepository,
+): PaymentConsumer {
+  const initializer = new DataSourceInitializer(paymentDs);
+  const refunds = new RefundService(
+    new RefundRepository(paymentDs.getRepository(RefundEntity)),
+    new RefundAttemptRepository(paymentDs.getRepository(RefundAttemptEntity)),
+    charges,
+    new TypeOrmUnitOfWork(initializer),
+    new TypeOrmOutboxRepository(initializer),
+  );
+  return new PaymentConsumer(charges, refunds);
+}
+
 afterAll(async () => {
   await closeBookingDataSource();
   await closeInventoryDataSource();
@@ -113,7 +129,7 @@ describe('TA-109 cancellation end-to-end', () => {
 
     const preview = await service.preview(ticketId, OWNER);
     expect(preview.allowed).toBe(true);
-    const result = await service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
+    const result = await service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
     expect(result.status).toBe('CANCELLED');
 
     const [row] = await bookingDs.query(`SELECT status FROM ticket WHERE id = $1`, [ticketId]);
@@ -131,9 +147,10 @@ describe('TA-109 cancellation end-to-end', () => {
     const service = new TicketCancellationService(repo, bookings, uow, outbox, () => new Date());
 
     const preview = await service.preview(ticketId, OWNER);
-    await service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
+    expect(preview.allowed).toBe(true);
+    await service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
     await expect(
-      service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel:retry` }, OWNER, 'corr-1'),
+      service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel:retry` }, OWNER, 'corr-1'),
     ).rejects.toMatchObject({ code: 'TICKET_ALREADY_CANCELLED' });
 
     const events = await bookingDs.query(`SELECT count(*)::int AS n FROM outbox_event WHERE event_type = 'ticket.cancelled'`);
@@ -170,7 +187,7 @@ describe('TA-109 cancellation end-to-end', () => {
 
     const target = tickets[0];
     const preview = await service.preview(target.id, OWNER);
-    await service.confirm({ ticketId: target.id, tier: preview.tier, idempotencyKey: `ticket:${target.id}:cancel` }, OWNER, 'corr-1');
+    await service.confirm({ ticketId: target.id, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${target.id}:cancel` }, OWNER, 'corr-1');
 
     const statuses = await bookingDs.query(`SELECT id, status FROM ticket WHERE booking_reference = $1 ORDER BY id`, [bookingId]);
     const byId = new Map(statuses.map((r: { id: string; status: string }) => [r.id, r.status]));
@@ -189,7 +206,7 @@ describe('TA-109 cancellation end-to-end', () => {
     const service = new TicketCancellationService(repo, bookings, uow, outbox, () => new Date());
 
     const preview = await service.preview(ticketId, OWNER);
-    await service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
+    await service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
 
     // Read the persisted outbox event produced by confirm().
     const [outboxRow] = await bookingDs.query(`SELECT event_type, event_version, payload, correlation_id, producer, occurred_at FROM outbox_event WHERE event_type = 'ticket.cancelled' ORDER BY id DESC LIMIT 1`);
@@ -220,26 +237,45 @@ describe('TA-109 cancellation end-to-end', () => {
     );
     const inventoryConsumer = new InventoryConsumer(releaseService);
     await expect(inventoryConsumer.handle(event)).resolves.toEqual({ status: 'handled' });
-    const [occ] = await inventoryDs.query(`SELECT state FROM seat_occupation WHERE released_at IS NULL AND trip_id = $1`, [TRIP_ID]);
-    // The released row drops out of the partial index; a held row may or may not exist.
+    // The released row drops out of the partial index; a held row may or may not
+    // exist, so the count below is what this asserts on.
     const releasedRows = await inventoryDs.query(`SELECT count(*)::int AS n FROM seat_occupation WHERE state = 'released' AND trip_id = $1`, [TRIP_ID]);
     expect(releasedRows[0].n).toBe(1);
 
-    // Payment consumer requests the refund.
+    // Payment consumer records a queued refund; Stripe settles it later.
     const PaymentChargeEntity = (await import('../../apps/payment/src/modules/charges/entities/payment-charge.entity.js')).PaymentChargeEntity;
     const paymentRepo = new PaymentChargeRepository(paymentDs.getRepository(PaymentChargeEntity));
-    const paymentService = new PaymentDoubleService(paymentRepo, {} as never, {} as never);
-    const paymentConsumer = new PaymentConsumer(paymentRepo, paymentService);
-    await expect(paymentConsumer.handle(event)).resolves.toEqual({ status: 'handled' });
+    const paymentConsumer = paymentConsumerFor(paymentRepo);
+    await expect(paymentConsumer.handle(event, 1)).resolves.toEqual({ status: 'handled' });
     const [charge] = await paymentDs.query(`SELECT status, refund_amount_piastres FROM payment_charge WHERE id = $1`, [CHARGE_ID]);
-    expect(charge.status).toBe('refunded');
-    expect(Number(charge.refund_amount_piastres)).toBe(6500);
+    expect(charge.status).toBe('succeeded');
+    expect(charge.refund_amount_piastres).toBeNull();
+    const [refund] = await paymentDs.query(
+      `SELECT id, status, amount_piastres, request_key, ticket_id FROM refund WHERE charge_id = $1`,
+      [CHARGE_ID],
+    );
+    expect(refund).toMatchObject({
+      status: 'pending',
+      amount_piastres: Number((event.payload as { refundPiastres: number }).refundPiastres),
+      request_key: `ticket:${ticketId}:refund`,
+      ticket_id: ticketId,
+    });
+    const [attempt] = await paymentDs.query(
+      `SELECT status, attempt_number FROM refund_attempt WHERE refund_id = $1`,
+      [refund.id],
+    );
+    expect(attempt).toEqual({ status: 'queued', attempt_number: 1 });
 
     // Email consumer sends one email.
     const sent: { to: string }[] = [];
     const emails = { send: async (e: { to: string }) => { sent.push(e); } };
     const recipients = { recipientFor: async () => ({ email: 'traveller@example.com', language: 'en' as const }) };
-    const notificationConsumer = new NotificationConsumer(recipients as never, emails as never);
+    const notificationConsumer = new NotificationConsumer(
+      recipients as never,
+      emails as never,
+      // The inbox/push write has its own spec; this assertion is the email.
+      { record: async () => true } as never,
+    );
     await expect(notificationConsumer.handle(event)).resolves.toEqual({ status: 'handled' });
     expect(sent).toHaveLength(1);
     expect(sent[0].to).toBe('traveller@example.com');
@@ -254,7 +290,7 @@ describe('TA-109 cancellation end-to-end', () => {
     const service = new TicketCancellationService(repo, bookings, uow, outbox, () => new Date());
 
     const preview = await service.preview(ticketId, OWNER);
-    await service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
+    await service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
 
     const [outboxRow] = await bookingDs.query(`SELECT event_type, event_version, payload, correlation_id, producer, occurred_at FROM outbox_event WHERE event_type = 'ticket.cancelled' ORDER BY id DESC LIMIT 1`);
     const payload = typeof outboxRow.payload === 'string' ? JSON.parse(outboxRow.payload) : outboxRow.payload;
@@ -283,18 +319,25 @@ describe('TA-109 cancellation end-to-end', () => {
 
     const PaymentChargeEntity = (await import('../../apps/payment/src/modules/charges/entities/payment-charge.entity.js')).PaymentChargeEntity;
     const paymentRepo = new PaymentChargeRepository(paymentDs.getRepository(PaymentChargeEntity));
-    const paymentService = new PaymentDoubleService(paymentRepo, {} as never, {} as never);
-    const paymentConsumer = new PaymentConsumer(paymentRepo, paymentService);
+    const paymentConsumer = paymentConsumerFor(paymentRepo);
 
     await inventoryConsumer.handle(event);
     await inventoryConsumer.handle(event);
-    await paymentConsumer.handle(event);
-    await paymentConsumer.handle(event);
+    await paymentConsumer.handle(event, 1);
+    await paymentConsumer.handle(event, 1);
 
     const releasedRows = await inventoryDs.query(`SELECT count(*)::int AS n FROM seat_occupation WHERE state = 'released' AND trip_id = $1`, [TRIP_ID]);
     expect(releasedRows[0].n).toBe(1);
+    const [counts] = await paymentDs.query(
+      `SELECT (SELECT count(*)::int FROM refund WHERE charge_id = $1) AS refunds,
+              (SELECT count(*)::int FROM refund_attempt a
+                 JOIN refund r ON r.id = a.refund_id
+                WHERE r.charge_id = $1) AS attempts`,
+      [CHARGE_ID],
+    );
+    expect(counts).toEqual({ refunds: 1, attempts: 1 });
     const [charge] = await paymentDs.query(`SELECT status FROM payment_charge WHERE id = $1`, [CHARGE_ID]);
-    expect(charge.status).toBe('refunded');
+    expect(charge.status).toBe('succeeded');
   });
 
   it('confirm succeeds and leaves a durable event even before consumers run (outage catch-up)', async () => {
@@ -306,7 +349,7 @@ describe('TA-109 cancellation end-to-end', () => {
     const service = new TicketCancellationService(repo, bookings, uow, outbox, () => new Date());
 
     const preview = await service.preview(ticketId, OWNER);
-    const result = await service.confirm({ ticketId, tier: preview.tier, idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
+    const result = await service.confirm({ ticketId, tier: preview.tier as 'FULL' | 'HALF', idempotencyKey: `ticket:${ticketId}:cancel` }, OWNER, 'corr-1');
     expect(result.status).toBe('CANCELLED');
     // Consumers deliberately not invoked here — cancellation must not depend on them.
     const events = await bookingDs.query(`SELECT count(*)::int AS n FROM outbox_event WHERE event_type = 'ticket.cancelled'`);
@@ -340,13 +383,17 @@ describe('TA-109 cancellation end-to-end', () => {
 
     const PaymentChargeEntity = (await import('../../apps/payment/src/modules/charges/entities/payment-charge.entity.js')).PaymentChargeEntity;
     const paymentRepo = new PaymentChargeRepository(paymentDs.getRepository(PaymentChargeEntity));
-    const paymentService = new PaymentDoubleService(paymentRepo, {} as never, {} as never);
-    const paymentConsumer = new PaymentConsumer(paymentRepo, paymentService);
-    await paymentConsumer.handle(event);
+    const paymentConsumer = paymentConsumerFor(paymentRepo);
+    await paymentConsumer.handle(event, 1);
 
     const releasedRows = await inventoryDs.query(`SELECT count(*)::int AS n FROM seat_occupation WHERE state = 'released' AND trip_id = $1`, [TRIP_ID]);
     expect(releasedRows[0].n).toBe(1);
+    const [refunds] = await paymentDs.query(
+      `SELECT count(*)::int AS n FROM refund WHERE charge_id = $1`,
+      [CHARGE_ID],
+    );
+    expect(refunds.n).toBe(1);
     const [charge] = await paymentDs.query(`SELECT status FROM payment_charge WHERE id = $1`, [CHARGE_ID]);
-    expect(charge.status).toBe('refunded');
+    expect(charge.status).toBe('succeeded');
   });
 });

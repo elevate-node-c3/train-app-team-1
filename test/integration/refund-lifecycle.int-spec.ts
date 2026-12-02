@@ -19,7 +19,6 @@ import {
   REFUND_COMPLETED_EVENT_TYPE,
   REFUND_COMPLETED_VERSION,
   REFUND_FAILED_EVENT_TYPE,
-  REFUND_FAILED_VERSION,
   cairoCivilDateOf,
   type EventEnvelope,
   type RefundChargeRequest,
@@ -85,7 +84,7 @@ const STRIPE_STATUS = {
   pending: 'pending',
   succeeded: 'succeeded',
   failed: 'failed',
-} satisfies Record<'pending' | 'succeeded' | 'failed', Stripe.Refund.Status>;
+} satisfies Record<'pending' | 'succeeded' | 'failed', Stripe.Refund['status']>;
 
 const BOOKING = randomUUID();
 const OWNER = randomUUID();
@@ -94,7 +93,7 @@ const TRIP_ID = randomUUID();
 const CORRELATION_ID = 'corr-refund-lifecycle';
 const CHARGE_PIASTRES = 12_000;
 const TICKET_PIASTRES = 5_000;
-const CAIRO_DATE = '2026-11-29';
+const CAIRO_DATE = cairoCivilDateOf(new Date());
 const BEFORE_DEPARTURE = new Date('2099-01-01T00:00:00+02:00');
 const FIXED_NOW = new Date('2099-01-01T00:00:00.000Z');
 
@@ -105,7 +104,7 @@ interface StoredRefund {
   object: 'refund';
   amount: number;
   currency: string;
-  status: Stripe.Refund.Status;
+  status: Stripe.Refund['status'];
   metadata: Record<string, string>;
   charge: string;
   failure_reason?: string;
@@ -114,7 +113,7 @@ interface StoredRefund {
 interface StripeHarness {
   service: StripeService;
   client: any;
-  status: Stripe.Refund.Status;
+  status: Stripe.Refund['status'];
   created: Array<{ key: string; params: any; object: StoredRefund }>;
   byKey: Map<string, StoredRefund>;
   byId: Map<string, StoredRefund>;
@@ -208,13 +207,13 @@ function stripeRefundFixture(
     attemptId: string;
     ticketId?: string | null;
     amount?: number;
-    status: Stripe.Refund.Status;
+    status: Stripe.Refund['status'];
     failureReason?: string;
   },
 ): Stripe.Refund {
   const stored = stripe.byId.get(stripeRefundId);
   return {
-    ...(stored ?? {}),
+    ...stored,
     id: stripeRefundId,
     amount: input.amount ?? stored?.amount ?? TICKET_PIASTRES,
     currency: 'egp',
@@ -359,6 +358,8 @@ function notificationRuntime() {
   const handler = new RefundCompletedConsumer(
     recipients as never,
     { send } as never,
+    // The inbox/push write has its own spec; this harness watches the email.
+    { record: vi.fn(async () => true) } as never,
   );
   const subscription = {
     eventType: REFUND_COMPLETED_EVENT_TYPE,

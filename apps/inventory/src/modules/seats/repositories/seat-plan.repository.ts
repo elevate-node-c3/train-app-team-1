@@ -233,6 +233,7 @@ export class SeatPlanRepository {
       await manager.query(
         `UPDATE seat_occupation
             SET state = 'released',
+                hold_expires_at = NULL,
                 released_at = $2,
                 updated_at = $2
           WHERE hold_id = ANY($1::uuid[])

@@ -7,10 +7,16 @@ export const REFUND_COMPLETED_VERSION = 1;
 
 export type RefundScope = 'ticket' | 'booking';
 
+/**
+ * Why a refund exists, in payment's own words: these are the values it writes,
+ * and `ticket_cancellation` is the stored default of `refund.source`. Nothing
+ * is added here speculatively -- a value no producer writes is a branch no
+ * consumer can ever reach.
+ */
 export type RefundSource =
-  | 'traveller_cancellation'
+  | 'ticket_cancellation'
   | 'trip_cancellation'
-  | 'late_payment';
+  | 'booking_refund';
 
 export interface RefundCompletedPayloadV1 {
   refundId: string;
@@ -37,6 +43,7 @@ export const REFUND_COMPLETED_PAYLOAD_KEYS = [
   'amountPiastres',
   'refundedAtCairoDate',
   'reconciled',
+  'source',
 ] as const satisfies readonly (keyof RefundCompletedPayloadV1)[];
 
 export type RefundCompletedEvent = EventEnvelope<

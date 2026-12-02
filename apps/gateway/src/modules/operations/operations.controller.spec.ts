@@ -10,6 +10,11 @@ import type { ChangeFareDto } from './dto/change-fare.dto.js';
 import type { ListAuditQueryDto } from './dto/list-audit.dto.js';
 import { PublishTimetableDto } from './dto/publish-timetable.dto.js';
 import { OperationsController } from './operations.controller.js';
+import type { RefundOperationsService } from './services/refund-operations.service.js';
+
+/** TA-110's refund surface; these cases drive the timetable and fare ones. */
+const refundsStub = () =>
+  ({ listFailed: vi.fn(), retry: vi.fn() }) as unknown as RefundOperationsService;
 import { OperationsGrpcClientService } from './operations.grpc.client.js';
 import { OperationsModule } from './operations.module.js';
 import {
@@ -92,7 +97,7 @@ const PUBLISH_RESULT: PublishTimetableResult = {
 function controllerWith(
   service: Partial<OperationsService>,
 ): OperationsController {
-  return new OperationsController(service as OperationsService);
+  return new OperationsController(service as OperationsService, refundsStub());
 }
 
 function handler(name: keyof OperationsController): object {
@@ -187,6 +192,7 @@ describe('OperationsController', () => {
     );
     const controller = new OperationsController(
       new OperationsService(clientWith({ publishTimetable })),
+      refundsStub(),
     );
 
     await controller.publishTimetable(publishBody(), 'key-1');
@@ -231,6 +237,7 @@ describe('OperationsController', () => {
     );
     const controller = new OperationsController(
       new OperationsService(clientWith({ publishTimetable })),
+      refundsStub(),
     );
 
     const error = (await controller
@@ -266,6 +273,7 @@ describe('OperationsController', () => {
     );
     const controller = new OperationsController(
       new OperationsService(clientWith({ publishTimetable })),
+      refundsStub(),
     );
 
     await expect(

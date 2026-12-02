@@ -824,6 +824,12 @@ export const DETAIL_MESSAGE: Record<string, { ar: string; en: string }> = {
     ar: 'لم يتم العثور على سجل إلغاء لهذه الرحلة.',
     en: 'No cancellation record was found for this trip.',
   },
+  // Referenced by booking's tripCancelledError; the catalogue guard requires
+  // both languages, and without the key that refusal cannot be rendered.
+  ISSUE_TRIP_CANCELLED_BY_ENR: {
+    ar: 'تم إلغاء هذه الرحلة من قبل الهيئة القومية لسكك حديد مصر.',
+    en: 'This trip was cancelled by ENR.',
+  },
   ISSUE_TRIP_NOT_PUBLISHED: {
     ar: 'هذه الرحلة ليست في حالة منشورة.',
     en: 'This trip is not in a published state.',

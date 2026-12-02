@@ -203,11 +203,11 @@ export class TripDisruptionRepository {
     const updated = unwrap<TripCancellationRunRow>(
       await manager.query(
         `UPDATE trip_cancellation_run
-            SET status = $2,
+            SET status = $2::text,
                 total_tickets = $3,
                 total_bookings = $4,
                 total_affected_bookings = $4,
-                finished_at = CASE WHEN $2 = 'finished' THEN COALESCE(finished_at, now()) ELSE finished_at END,
+                finished_at = CASE WHEN $2::text = 'finished' THEN COALESCE(finished_at, now()) ELSE finished_at END,
                 lease_owner = NULL,
                 lease_until = NULL,
                 next_attempt_at = now(),
@@ -672,12 +672,12 @@ export class TripDisruptionRepository {
     const updated = unwrap<TripCancellationRunRow>(
       await manager.query(
         `UPDATE trip_cancellation_run
-            SET status = $2,
+            SET status = $2::text,
                 voided_tickets = $3,
                 refunded_count = $4,
                 failed_count = $5,
                 total_affected_bookings = GREATEST(COALESCE(total_affected_bookings, 0), $6),
-                finished_at = CASE WHEN $2 = 'finished' THEN COALESCE(finished_at, now()) ELSE finished_at END,
+                finished_at = CASE WHEN $2::text = 'finished' THEN COALESCE(finished_at, now()) ELSE finished_at END,
                 lease_owner = NULL,
                 lease_until = NULL,
                 next_attempt_at = now(),

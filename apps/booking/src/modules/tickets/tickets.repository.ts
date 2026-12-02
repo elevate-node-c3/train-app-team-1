@@ -50,7 +50,7 @@ export class TicketsRepository {
         })
         .where('id = :id', { id: ticketId })
         .andWhere('booking_reference = :br', { br: bookingReference })
-        .andWhere(guard, { an: input.attemptNumber ?? -1 })
+        .andWhere(`(${guard})`)
         .execute();
       return (result.affected ?? 0) > 0;
     }
@@ -65,7 +65,7 @@ export class TicketsRepository {
       })
       .where('id = :id', { id: ticketId })
       .andWhere('booking_reference = :br', { br: bookingReference })
-      .andWhere("refund_status IS NULL OR refund_status IN ('pending','refunded')")
+      .andWhere("(refund_status IS NULL OR refund_status IN ('pending','refunded'))")
       .execute();
     return (result.affected ?? 0) > 0;
   }

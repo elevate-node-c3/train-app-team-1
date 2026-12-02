@@ -131,6 +131,7 @@ describe('PaymentIntentService.startFor against the real payment schema', () => 
         amountPiastres: 6955,
         currency: 'EGP',
         status: 'started',
+        refundBlocked: false,
         stripePaymentMethodId: null,
       }),
     ).resolves.toMatchObject({ paymentIntentId: 'pi_new' });
@@ -181,6 +182,7 @@ describe('PaymentIntentService.startFor against the real payment schema', () => 
       amountPiastres: 6955,
       currency: 'EGP',
       status: 'started',
+      refundBlocked: false,
       stripePaymentMethodId: 'pm_real',
     });
 

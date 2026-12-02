@@ -10,11 +10,17 @@ import type {
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 
+import {
+  DeliveryFailureEntity,
+  type DeliveryChannel,
+} from './entities/delivery-failure.entity.js';
+import { DevicePushTokenEntity } from './entities/device-push-token.entity.js';
 import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
 
-const REMINDER_LEAD_HOURS = 24;
+/** BR-53 asks for both leads; each gets its own row per ticket. */
+const REMINDER_LEAD_HOURS = [24, 2] as const;
 
 @Injectable()
 export class NotificationInboxRepository {
@@ -25,6 +31,10 @@ export class NotificationInboxRepository {
     private readonly pushes: Repository<PushDeliveryEntity>,
     @InjectRepository(TripReminderEntity)
     private readonly reminders: Repository<TripReminderEntity>,
+    @InjectRepository(DevicePushTokenEntity)
+    private readonly tokens: Repository<DevicePushTokenEntity>,
+    @InjectRepository(DeliveryFailureEntity)
+    private readonly failures: Repository<DeliveryFailureEntity>,
   ) {}
 
   async recordInboxEntry(
@@ -99,6 +109,103 @@ export class NotificationInboxRepository {
     return rows.length > 0;
   }
 
+  /**
+   * Re-registering a token moves it to this account, so a phone that signed
+   * out of one account and into another stops receiving the first account's
+   * pushes with no cleanup pass.
+   */
+  async registerPushToken(token: string, accountId: string): Promise<void> {
+    await this.tokens.query(
+      `INSERT INTO device_push_token (token, account_id)
+       VALUES ($1, $2)
+       ON CONFLICT (token) DO UPDATE
+         SET account_id = EXCLUDED.account_id, updated_at = now()`,
+      [token, accountId],
+    );
+  }
+
+  /** Scoped to the account, so one device cannot unregister another's token. */
+  async removePushToken(token: string, accountId: string): Promise<void> {
+    await this.tokens.query(
+      'DELETE FROM device_push_token WHERE token = $1 AND account_id = $2',
+      [token, accountId],
+    );
+  }
+
+  /** Unconditional: the provider says this token is dead for anyone. */
+  async removeRejectedPushToken(
+    token: string,
+    ctx?: TransactionContext,
+  ): Promise<void> {
+    await this.tokensManager(ctx).query(
+      'DELETE FROM device_push_token WHERE token = $1',
+      [token],
+    );
+  }
+
+  async pushTokensFor(
+    accountId: string,
+    ctx?: TransactionContext,
+  ): Promise<string[]> {
+    const rows = unwrap<{ token: string }>(
+      await this.tokensManager(ctx).query(
+        'SELECT token FROM device_push_token WHERE account_id = $1',
+        [accountId],
+      ),
+    );
+    return rows.map((row) => row.token);
+  }
+
+  /**
+   * Records a channel that failed, for an operator to see alongside the dead
+   * letters (PLAT-4). Deliberately outside any caller transaction: the write
+   * that failed is being rolled back, and this record must survive it.
+   */
+  async recordDeliveryFailure(input: {
+    dedupKey: string;
+    accountId: string;
+    channel: DeliveryChannel;
+    kind: string;
+    errorMessage: string;
+  }): Promise<void> {
+    await this.failures.query(
+      `INSERT INTO notification_delivery_failure
+         (id, dedup_key, account_id, channel, kind, error_message)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT (dedup_key, channel) DO UPDATE
+         SET attempts = notification_delivery_failure.attempts + 1,
+             error_message = EXCLUDED.error_message,
+             last_failed_at = now()`,
+      [
+        randomUUID(),
+        input.dedupKey,
+        input.accountId,
+        input.channel,
+        input.kind,
+        input.errorMessage.slice(0, 1000),
+      ],
+    );
+  }
+
+  /** Newest first; PLAT-4 surfaces these next to the dead letters. */
+  async listDeliveryFailures(limit = 50): Promise<DeliveryFailureEntity[]> {
+    return this.failures.find({
+      order: { lastFailedAt: 'DESC' },
+      take: Math.min(Math.max(limit, 1), 200),
+    });
+  }
+
+  /**
+   * Clears the record once the channel finally succeeded, so the operator view
+   * shows what is still broken rather than everything that ever broke.
+   */
+  async clearDeliveryFailures(dedupKey: string): Promise<void> {
+    await this.failures.query(
+      'DELETE FROM notification_delivery_failure WHERE dedup_key = $1',
+      [dedupKey],
+    );
+  }
+
   async hasInboxDedupKey(dedupKey: string): Promise<boolean> {
     const row = await this.inbox.findOne({
       where: { dedupKey },
@@ -107,6 +214,10 @@ export class NotificationInboxRepository {
     return row !== null;
   }
 
+  /**
+   * The page only. The unread count is `UnreadCountService`'s, so a page read
+   * does not also count rows: it is the same number the badge already cached.
+   */
   async listInbox(input: {
     accountId: string;
     limit: number;
@@ -114,7 +225,6 @@ export class NotificationInboxRepository {
     language?: string;
   }): Promise<{
     items: NotificationInboxItem[];
-    unreadCount: number;
     nextCursor: string;
   }> {
     const limit = Math.min(Math.max(input.limit || 20, 1), 100);
@@ -158,9 +268,8 @@ export class NotificationInboxRepository {
     const last = page.at(-1);
     const nextCursor =
       hasMore && last ? encodeCursor(new Date(last.created_at), last.id) : '';
-    const unreadCount = await this.getUnreadCount(input.accountId);
 
-    return { items, unreadCount, nextCursor };
+    return { items, nextCursor };
   }
 
   async getUnreadCount(accountId: string): Promise<number> {
@@ -171,10 +280,15 @@ export class NotificationInboxRepository {
     return Number(rows[0]?.cnt ?? 0);
   }
 
+  /**
+   * Null when the entry is not this account's, so the caller answers not-found
+   * for another account's notification (BR-09). COALESCE keeps a repeat call
+   * from moving the timestamp.
+   */
   async markRead(
     accountId: string,
     notificationId: string,
-  ): Promise<{ notificationId: string; readAt: string; unreadCount: number } | null> {
+  ): Promise<{ notificationId: string; readAt: string } | null> {
     const updated = unwrap<{ id: string; read_at: Date }>(
       await this.inbox.query(
         `UPDATE notification_inbox
@@ -185,44 +299,147 @@ export class NotificationInboxRepository {
       ),
     );
     if (updated.length === 0) return null;
-    const unreadCount = await this.getUnreadCount(accountId);
     return {
       notificationId: updated[0].id,
       readAt: new Date(updated[0].read_at).toISOString(),
-      unreadCount,
     };
   }
 
+  /**
+   * Only the entries that existed when the request was made, so a notification
+   * arriving in the same instant stays unread. Returns how many it marked, so
+   * the caller can skip invalidating a cache nothing changed.
+   */
+  async markAllRead(accountId: string, asOf: Date): Promise<number> {
+    const updated = unwrap<{ id: string }>(
+      await this.inbox.query(
+        `UPDATE notification_inbox
+            SET read_at = now()
+          WHERE account_id = $1 AND read_at IS NULL AND created_at <= $2
+         RETURNING id`,
+        [accountId, asOf],
+      ),
+    );
+    return updated.length;
+  }
+
+  /**
+   * One row per ticket per lead (BR-53 asks for 24 h and 2 h). The copy is
+   * denormalised from the event, so sending a reminder later needs no call to
+   * catalog or booking, and the station names are kept in both languages
+   * because the inbox entry renders in the reader's language.
+   */
   async seedRemindersForBooking(
     bookingReference: string,
     accountId: string,
     tickets: readonly BookingConfirmedTicketV1[],
+    bookingCode?: string,
   ): Promise<void> {
     for (const ticket of tickets) {
       const scheduledDeparture = new Date(ticket.boarding.at.iso);
-      const remindAt = new Date(
-        scheduledDeparture.getTime() - REMINDER_LEAD_HOURS * 3_600_000,
-      );
-      await this.reminders.query(
-        `INSERT INTO trip_reminder (
-           id, booking_reference, ticket_id, trip_id, account_id,
-           boarding_station_id, scheduled_departure_at, effective_departure_at,
-           boarding_delay_minutes, remind_at, status
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled')
-         ON CONFLICT (ticket_id) DO NOTHING`,
-        [
-          randomUUID(),
-          bookingReference,
-          ticket.ticketId,
-          ticket.tripId,
-          accountId,
-          ticket.boarding.stationId,
-          scheduledDeparture,
-          remindAt,
-        ],
-      );
+
+      for (const leadHours of REMINDER_LEAD_HOURS) {
+        const remindAt = new Date(
+          scheduledDeparture.getTime() - leadHours * 3_600_000,
+        );
+        await this.reminders.query(
+          `INSERT INTO trip_reminder (
+             id, booking_reference, ticket_id, trip_id, account_id,
+             boarding_station_id, scheduled_departure_at, effective_departure_at,
+             boarding_delay_minutes, remind_at, status, lead_hours,
+             booking_code, origin_name_en, origin_name_ar,
+             destination_name_en, destination_name_ar,
+             departure_local_date, departure_local_time
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled', $9,
+                   $10, $11, $12, $13, $14, $15, $16)
+           ON CONFLICT (ticket_id, lead_hours) DO NOTHING`,
+          [
+            randomUUID(),
+            bookingReference,
+            ticket.ticketId,
+            ticket.tripId,
+            accountId,
+            ticket.boarding.stationId,
+            scheduledDeparture,
+            remindAt,
+            leadHours,
+            bookingCode ?? null,
+            ticket.boarding.name.en,
+            ticket.boarding.name.ar,
+            ticket.alighting.name.en,
+            ticket.alighting.name.ar,
+            ticket.boarding.at.localDate,
+            ticket.boarding.at.localTime,
+          ],
+        );
+      }
     }
+  }
+
+  /**
+   * Claims due reminders by leasing them, not by marking them sent: a process
+   * that dies between the claim and the delivery would otherwise lose the
+   * reminder for good. Pushing `remind_at` out means a lost attempt simply
+   * comes due again, and the inbox `dedup_key` keeps the retry from producing
+   * a second entry. SKIP LOCKED keeps two instances off the same row.
+   */
+  async claimDueReminders(
+    now: Date,
+    limit: number,
+    leaseMinutes = 2,
+  ): Promise<TripReminderEntity[]> {
+    return unwrap<TripReminderEntity>(
+      await this.reminders.query(
+        `UPDATE trip_reminder
+            SET remind_at = $3::timestamptz + ($4 * interval '1 minute'),
+                attempts = attempts + 1,
+                updated_at = now()
+          WHERE id IN (
+            SELECT id FROM trip_reminder
+             WHERE status = 'scheduled' AND remind_at <= $1
+             ORDER BY remind_at
+             LIMIT $2
+             FOR UPDATE SKIP LOCKED
+          )
+         RETURNING id, booking_reference AS "bookingReference",
+                   ticket_id AS "ticketId", trip_id AS "tripId",
+                   account_id AS "accountId", lead_hours AS "leadHours",
+                   attempts,
+                   booking_code AS "bookingCode",
+                   origin_name_en AS "originNameEn",
+                   origin_name_ar AS "originNameAr",
+                   destination_name_en AS "destinationNameEn",
+                   destination_name_ar AS "destinationNameAr",
+                   departure_local_date AS "departureLocalDate",
+                   departure_local_time AS "departureLocalTime"`,
+        [now, limit, now, leaseMinutes],
+      ),
+    );
+  }
+
+  /** Only after every channel for this reminder has been written. */
+  async markReminderSent(id: string): Promise<void> {
+    await this.reminders.query(
+      `UPDATE trip_reminder
+          SET status = 'sent', sent_at = now(), updated_at = now()
+        WHERE id = $1`,
+      [id],
+    );
+  }
+
+  /**
+   * Terminal: this reminder has used up its attempts and will not be tried
+   * again. Without it a reminder whose delivery kept failing leased itself
+   * forever and was never recorded as failed anywhere.
+   */
+  async markReminderFailed(id: string): Promise<void> {
+    await this.reminders.query(
+      `UPDATE trip_reminder
+          SET status = 'failed', updated_at = now()
+        WHERE id = $1`,
+      [id],
+    );
   }
 
   async cancelRemindersForBooking(
@@ -251,7 +468,7 @@ export class NotificationInboxRepository {
           `UPDATE trip_reminder
               SET boarding_delay_minutes = GREATEST(boarding_delay_minutes, $3),
                   effective_departure_at = scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute'),
-                  remind_at = (scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute')) - interval '24 hours',
+                  remind_at = (scheduled_departure_at + (GREATEST(boarding_delay_minutes, $3) * interval '1 minute')) - (lead_hours * interval '1 hour'),
                   updated_at = now()
             WHERE trip_id = $1
               AND boarding_station_id = $2
@@ -267,6 +484,10 @@ export class NotificationInboxRepository {
 
   private remindersManager(ctx?: TransactionContext): EntityManager {
     return ctx ? entityManagerOf(ctx) : this.reminders.manager;
+  }
+
+  private tokensManager(ctx?: TransactionContext): EntityManager {
+    return ctx ? entityManagerOf(ctx) : this.tokens.manager;
   }
 }
 

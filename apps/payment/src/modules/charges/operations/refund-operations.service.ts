@@ -4,7 +4,6 @@ import { CALLER_ACCOUNT_ID_KEY, CALLER_ROLES_KEY } from '@app/common';
 import { ErrorCode, type ListFailedRefundsResponse, type RetryRefundResponse } from '@app/contracts';
 import { PaymentError } from '../payment-error.js';
 import { UNIT_OF_WORK } from '@app/common/persistence/unit-of-work.port.js';
-import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { UnitOfWorkPort } from '@app/common/persistence/unit-of-work.port.js';
 import { Inject } from '@nestjs/common';
 import { RefundRepository } from '../repositories/refund.repository.js';
@@ -113,7 +112,7 @@ export class RefundOperationsService {
             return 'succeeded';
           }
           if (stripeStatus === 'failed' || stripeStatus === 'canceled') {
-            await this.attempts.markFailed(ctx, currentAttempt.id, 'stripe_refund_failed', 'stripe refund failed', true, stripeStatus, null, 'retry-recon');
+            await this.attempts.markFailed(ctx, currentAttempt.id, 'stripe_refund_failed', 'stripe refund failed', true, stripeStatus, null);
             return 'failed';
           }
           return 'unknown';

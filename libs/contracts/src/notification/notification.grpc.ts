@@ -46,3 +46,13 @@ export interface MarkNotificationReadResponse {
   unreadCount: number;
 }
 
+export type MarkAllNotificationsReadRequest = Record<string, never>;
+
+export interface PushTokenRequest {
+  token: string;
+}
+
+export interface PushTokenResponse {
+  ok: boolean;
+}
+

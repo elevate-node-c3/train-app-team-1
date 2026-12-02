@@ -7,7 +7,6 @@ import {
   type RefundFailedPayloadV1,
   type EventEnvelope,
 } from '@app/contracts';
-import { randomUUID } from 'node:crypto';
 
 interface BuildProps<TPayload> {
   eventId: string;

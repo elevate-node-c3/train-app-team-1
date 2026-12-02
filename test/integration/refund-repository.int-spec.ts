@@ -7,7 +7,6 @@ import { DataSourceInitializer } from '@app/common/persistence/data-source-initi
 import { RefundEntity } from '../../apps/payment/src/modules/charges/entities/refund.entity.js';
 import { RefundAttemptEntity } from '../../apps/payment/src/modules/charges/entities/refund-attempt.entity.js';
 import { RefundRetryAuditEntity } from '../../apps/payment/src/modules/charges/entities/refund-retry-audit.entity.js';
-import { PaymentChargeEntity } from '../../apps/payment/src/modules/charges/entities/payment-charge.entity.js';
 import { RefundRepository } from '../../apps/payment/src/modules/charges/repositories/refund.repository.js';
 import { RefundAttemptRepository } from '../../apps/payment/src/modules/charges/repositories/refund-attempt.repository.js';
 import { RefundRetryAuditRepository } from '../../apps/payment/src/modules/charges/repositories/refund-retry-audit.repository.js';
@@ -18,7 +17,6 @@ import {
 } from './support/payment-database.js';
 
 let ds: DataSource;
-let unitOfWork: TypeOrmUnitOfWork;
 let refunds: RefundRepository;
 let attempts: RefundAttemptRepository;
 let audits: RefundRetryAuditRepository;
@@ -46,7 +44,6 @@ beforeEach(async () => {
   refunds = new RefundRepository(ds.getRepository(RefundEntity));
   attempts = new RefundAttemptRepository(ds.getRepository(RefundAttemptEntity));
   audits = new RefundRetryAuditRepository(ds.getRepository(RefundRetryAuditEntity));
-  unitOfWork = new TypeOrmUnitOfWork(new DataSourceInitializer(ds));
 });
 
 afterAll(async () => {
@@ -171,11 +168,12 @@ describe('RefundRepository (real PostgreSQL)', () => {
         amountPiastres: 5000,
         requestKey: `ticket:y:refund`,
       });
-      const r = await refunds.findByIdForUpdate(ctx, refundId);
+      // Takes the row lock this path takes in production; the value is unused.
+      const _locked = await refunds.findByIdForUpdate(ctx, refundId);
       await refunds.markPendingForRetry(ctx, refundId, attemptId).catch(() => {});
     });
     // markRefunded then markFailed (reversal)
-    const refunded = await inTransaction(async (ctx) => {
+    await inTransaction(async (ctx) => {
       const r = await refunds.findByIdForUpdate(ctx, refundId);
       return refunds.markRefunded(ctx, refundId, r!.currentAttemptId ?? attemptId, '2026-01-01');
     });

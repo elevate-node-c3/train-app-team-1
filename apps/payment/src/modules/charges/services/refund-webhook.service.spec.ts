@@ -1,12 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type Stripe from 'stripe';
 import { RefundWebhookService } from './refund-webhook.service.js';
-import { RefundRepository } from '../repositories/refund.repository.js';
-import { RefundAttemptRepository } from '../repositories/refund-attempt.repository.js';
-import { PaymentChargeRepository } from '../repositories/payment-charge.repository.js';
-import { StripeService } from '../../cards/services/stripe.service.js';
-import { StripeEventRepository } from '../repositories/stripe-event.repository.js';
 
 describe('RefundWebhookService', () => {
   let events: any;

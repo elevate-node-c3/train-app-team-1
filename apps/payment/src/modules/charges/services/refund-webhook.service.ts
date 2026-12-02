@@ -55,7 +55,6 @@ export class RefundWebhookService {
       for (const a of found) {
         const ok = await this.attempts.claimReconciliationLease(ctx, a.id, 'recon-worker');
         if (ok) {
-          const r = await this.refunds.findById(a.refundId);
           leased.push({ attemptId: a.id, refundId: a.refundId, stripeRefundId: a.stripeRefundId, workerId: 'recon-worker' });
         }
       }
@@ -140,7 +139,7 @@ export class RefundWebhookService {
             }
           }
         } else if (stripeStatus === 'failed' || stripeStatus === 'canceled') {
-          await this.attempts.markFailed(ctx, c.attemptId, stripeRefund?.failure_reason ?? 'stripe_refund_failed', stripeRefund?.failure_reason ?? 'stripe refund failed', true, stripeStatus, stripeRefund, 'recon-worker');
+          await this.attempts.markFailed(ctx, c.attemptId, stripeRefund?.failure_reason ?? 'stripe_refund_failed', stripeRefund?.failure_reason ?? 'stripe refund failed', true, stripeStatus, stripeRefund);
         }
         // unresolved: leave as-is
 
@@ -332,7 +331,6 @@ export class RefundWebhookService {
               false,
               null,
               null,
-              'system',
             );
           }
           await this.refunds.setCurrentAttempt(ctx, refund.id, attempt.id);
@@ -375,7 +373,7 @@ export class RefundWebhookService {
         }
       }
     } else if (status === 'failed' || status === 'canceled') {
-      await this.attempts.markFailed(ctx, attempt.id, refundObj.failure_reason ?? 'stripe_refund_failed', refundObj.failure_reason ?? 'stripe refund failed', true, status, refundObj, 'system');
+      await this.attempts.markFailed(ctx, attempt.id, refundObj.failure_reason ?? 'stripe_refund_failed', refundObj.failure_reason ?? 'stripe refund failed', true, status, refundObj);
       if (!isOldAttempt) {
         const moved = await this.refunds.markFailed(ctx, refund.id, attempt.id, refundObj.failure_reason ?? 'stripe_refund_failed', refundObj.failure_reason ?? 'stripe refund failed', true, ['pending', 'refunded']);
         if (moved) {

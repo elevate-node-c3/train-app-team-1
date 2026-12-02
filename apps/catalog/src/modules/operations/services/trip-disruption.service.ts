@@ -213,7 +213,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
           },
         ]);
       }
-      const saved = replay.responseJson as unknown as CancelTripResponse;
+      const saved = JSON.parse(replay.responseJson) as CancelTripResponse;
       const live = await this.bookingClient?.getProgress({
         cancellationId: saved.cancellationId,
       });
@@ -230,7 +230,11 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
       const trip = await this.repository.lockTripByTarget(ctx, request);
       if (!trip) {
         throw new CatalogSearchError(ErrorCode.RESOURCE_NOT_FOUND, [
-          { field: 'tripId', rejectedValue: request.tripId ?? request.trainNumber },
+          {
+            field: 'tripId',
+            rejectedValue: request.tripId ?? request.trainNumber,
+            issueKey: 'ISSUE_TRIP_NOT_FOUND',
+          },
         ]);
       }
 
@@ -244,7 +248,11 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
 
       if (trip.status !== 'published') {
         throw new CatalogSearchError(ErrorCode.CONFLICT, [
-          { field: 'tripId', rejectedValue: trip.tripId },
+          {
+            field: 'tripId',
+            rejectedValue: trip.tripId,
+            issueKey: 'ISSUE_TRIP_NOT_PUBLISHED',
+          },
         ]);
       }
 
@@ -258,7 +266,11 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
         effectiveFirstDeparture.getTime() <= now.getTime()
       ) {
         throw new CatalogSearchError(ErrorCode.TRIP_ALREADY_DEPARTED, [
-          { field: 'tripId', rejectedValue: trip.tripId },
+          {
+            field: 'tripId',
+            rejectedValue: trip.tripId,
+            issueKey: 'ISSUE_TRIP_ALREADY_DEPARTED',
+          },
         ]);
       }
 
@@ -353,7 +365,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
       await this.requests.record(ctx, {
         idempotencyKey: scopeKey,
         fingerprint,
-        responseJson: response as unknown as Record<string, unknown>,
+        responseJson: JSON.stringify(response),
       });
 
       return { alreadyCancelled: false as const, trip, response };
@@ -394,6 +406,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
         {
           field: request.tripId ? 'tripId' : 'cancellationId',
           rejectedValue: request.tripId ?? request.cancellationId,
+          issueKey: 'ISSUE_TRIP_CANCELLATION_NOT_FOUND',
         },
       ]);
     }
@@ -449,7 +462,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
           },
         ]);
       }
-      return replay.responseJson as unknown as DelayTripResponse;
+      return JSON.parse(replay.responseJson) as DelayTripResponse;
     }
 
     const correlationId = this.cls.get<string>(CORRELATION_ID_KEY) ?? randomUUID();
@@ -459,17 +472,29 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
       const trip = await this.repository.lockTripByTarget(ctx, request);
       if (!trip) {
         throw new CatalogSearchError(ErrorCode.RESOURCE_NOT_FOUND, [
-          { field: 'tripId', rejectedValue: request.tripId ?? request.trainNumber },
+          {
+            field: 'tripId',
+            rejectedValue: request.tripId ?? request.trainNumber,
+            issueKey: 'ISSUE_TRIP_NOT_FOUND',
+          },
         ]);
       }
       if (trip.status === 'cancelled') {
         throw new CatalogSearchError(ErrorCode.TRIP_ALREADY_CANCELLED, [
-          { field: 'tripId', rejectedValue: trip.tripId },
+          {
+            field: 'tripId',
+            rejectedValue: trip.tripId,
+            issueKey: 'ISSUE_TRIP_ALREADY_CANCELLED',
+          },
         ]);
       }
       if (trip.status !== 'published') {
         throw new CatalogSearchError(ErrorCode.CONFLICT, [
-          { field: 'tripId', rejectedValue: trip.tripId },
+          {
+            field: 'tripId',
+            rejectedValue: trip.tripId,
+            issueKey: 'ISSUE_TRIP_NOT_PUBLISHED',
+          },
         ]);
       }
 
@@ -483,7 +508,11 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
         effectiveLastArrival.getTime() <= now.getTime()
       ) {
         throw new CatalogSearchError(ErrorCode.TRIP_ALREADY_ARRIVED, [
-          { field: 'tripId', rejectedValue: trip.tripId },
+          {
+            field: 'tripId',
+            rejectedValue: trip.tripId,
+            issueKey: 'ISSUE_TRIP_ALREADY_ARRIVED',
+          },
         ]);
       }
 
@@ -617,7 +646,7 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
       await this.requests.record(ctx, {
         idempotencyKey: scopeKey,
         fingerprint,
-        responseJson: res as unknown as Record<string, unknown>,
+        responseJson: JSON.stringify(res),
       });
 
       return res;
@@ -633,7 +662,11 @@ export class TripDisruptionService implements OnModuleInit, OnModuleDestroy {
     const trip = await this.repository.findTripCancellationSummary({ tripId });
     if (!trip) {
       throw new CatalogSearchError(ErrorCode.RESOURCE_NOT_FOUND, [
-        { field: 'tripId', rejectedValue: tripId },
+        {
+          field: 'tripId',
+          rejectedValue: tripId,
+          issueKey: 'ISSUE_TRIP_NOT_FOUND',
+        },
       ]);
     }
     return {

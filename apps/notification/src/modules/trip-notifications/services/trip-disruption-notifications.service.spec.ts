@@ -24,6 +24,12 @@ describe('TripDisruptionNotificationsService', () => {
       withTransaction: async (fn: (ctx: unknown) => Promise<unknown>) => fn({}),
     };
 
+    // The count has one owner now; the service only tells it to invalidate.
+    const unread = {
+      current: vi.fn().mockResolvedValue(0),
+      invalidate: vi.fn().mockResolvedValue(undefined),
+    };
+
     const service = new TripDisruptionNotificationsService(
       repo as never,
       recipients as never,
@@ -31,6 +37,7 @@ describe('TripDisruptionNotificationsService', () => {
       push as never,
       uow as never,
       outbox as never,
+      unread as never,
     );
 
     await service.handleBookingVoided(
@@ -106,6 +113,12 @@ describe('TripDisruptionNotificationsService', () => {
       withTransaction: async (fn: (ctx: unknown) => Promise<unknown>) => fn({}),
     };
 
+    // The count has one owner now; the service only tells it to invalidate.
+    const unread = {
+      current: vi.fn().mockResolvedValue(0),
+      invalidate: vi.fn().mockResolvedValue(undefined),
+    };
+
     const service = new TripDisruptionNotificationsService(
       repo as never,
       recipients as never,
@@ -113,6 +126,7 @@ describe('TripDisruptionNotificationsService', () => {
       push as never,
       uow as never,
       outbox as never,
+      unread as never,
     );
 
     await service.handleBookingAffectedByDelay({

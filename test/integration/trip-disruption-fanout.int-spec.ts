@@ -9,7 +9,6 @@ import { TypeOrmOutboxRepository } from '@app/messaging';
 import {
   BOOKING_AFFECTED_BY_DELAY_EVENT_TYPE,
   ErrorCode,
-  SEARCH_EMPTY_REASON_NO_TRIPS_ON_DATE,
   TRIP_CANCELLATION_BOOKING_VOIDED_EVENT_TYPE,
   TRIP_CANCELLATION_FINISHED_EVENT_TYPE,
   TRIP_CANCELLATION_NOTIFIED_EVENT_TYPE,
@@ -46,10 +45,14 @@ import { migrations as notificationMigrations } from '../../apps/notification/sr
 import { NotificationInboxEntity } from '../../apps/notification/src/modules/trip-notifications/entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from '../../apps/notification/src/modules/trip-notifications/entities/push-delivery.entity.js';
 import { TripReminderEntity } from '../../apps/notification/src/modules/trip-notifications/entities/trip-reminder.entity.js';
+import { DevicePushTokenEntity } from '../../apps/notification/src/modules/trip-notifications/entities/device-push-token.entity.js';
+import { DeliveryFailureEntity } from '../../apps/notification/src/modules/trip-notifications/entities/delivery-failure.entity.js';
 import { TravellerProfileEntity } from '../../apps/notification/src/modules/profile-completed/entities/traveller-profile.entity.js';
 import { NotificationInboxRepository } from '../../apps/notification/src/modules/trip-notifications/notification-inbox.repository.js';
 import { PushSimulatorService } from '../../apps/notification/src/modules/trip-notifications/push-simulator.js';
-import { TripDisruptionNotificationsService } from '../../apps/notification/src/modules/trip-notifications/trip-disruption-notifications.service.js';
+import { TripDisruptionNotificationsService } from '../../apps/notification/src/modules/trip-notifications/services/trip-disruption-notifications.service.js';
+import { UnreadCountService } from '../../apps/notification/src/modules/trip-notifications/services/unread-count.service.js';
+import { BookingOutcomeNotificationsService } from '../../apps/notification/src/modules/trip-notifications/services/booking-outcome-notifications.service.js';
 import { TripDisruptionNotificationsConsumer } from '../../apps/notification/src/modules/trip-notifications/trip-disruption-notifications.consumer.js';
 import { RefundCompletedConsumer as NotificationRefundCompletedConsumer } from '../../apps/notification/src/modules/booking-outcomes/consumers/refund-completed.consumer.js';
 import { TravellerProfileRepository } from '../../apps/notification/src/modules/profile-completed/traveller-profile.repository.js';
@@ -173,6 +176,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
         PushDeliveryEntity,
         TripReminderEntity,
         TravellerProfileEntity,
+        DevicePushTokenEntity,
+        DeliveryFailureEntity,
       ],
     });
     await notificationDs.initialize();
@@ -187,7 +192,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     await truncateBooking(bookingDs);
     await truncatePayment(paymentDs);
     await notificationDs.query(
-      'TRUNCATE TABLE trip_reminder, push_delivery, notification_inbox, traveller_profile, outbox_event, processed_event',
+      'TRUNCATE TABLE trip_reminder, push_delivery, notification_inbox, device_push_token, notification_delivery_failure, traveller_profile, outbox_event, processed_event',
     );
   });
 
@@ -364,12 +369,12 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     const inventoryUow = new TypeOrmUnitOfWork(inventoryInit);
     const inventoryOutbox = new TypeOrmOutboxRepository(inventoryInit);
     const inventoryConsumer = new TripLifecycleConsumer(
-      new SeatPlanRepository(inventoryDs),
+      new SeatPlanRepository(),
       inventoryUow,
       inventoryOutbox,
       new AvailabilityPublisher(
         inventoryOutbox,
-        new AvailabilityCountsRepository(inventoryDs),
+        new AvailabilityCountsRepository(),
       ),
     );
 
@@ -417,6 +422,22 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
          ($1, $2, $3, 'fp-held', 'held', NULL, 1, false, now() + interval '15 minutes', NULL, now(), now()),
          ($4, $5, $6, 'fp-sold', 'sold', 'SOLD', 1, false, NULL, NULL, now(), now())`,
       [holdGroupId, randomUUID(), randomUUID(), soldGroupId, randomUUID(), randomUUID()],
+    );
+    await inventoryDs.query(
+      `INSERT INTO seat_hold_leg
+         (id, hold_id, trip_id, travel_class_id, origin_station_id,
+          destination_station_id, origin_position, destination_position,
+          segment, outcome, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, 1, 3, '[1,3)'::int4range,
+               'SAME_COACH', now())`,
+      [
+        randomUUID(),
+        holdGroupId,
+        TRIP_916_ID,
+        CLASS_FIRST,
+        STN_CAIRO,
+        STN_ALEX,
+      ],
     );
     await inventoryDs.query(
       `INSERT INTO seat_occupation (id, trip_seat_id, trip_id, segment, state, hold_expires_at, hold_id) VALUES
@@ -488,7 +509,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       expect(await cacheAside.get(availKey)).toBe(1);
     }
 
-    const holdCoreRepo = new HoldCoreRepository(inventoryDs);
+    const holdCoreRepo = new HoldCoreRepository();
 
     const bookingInit = new DataSourceInitializer(bookingDs);
     const bookingUow = new TypeOrmUnitOfWork(bookingInit);
@@ -600,6 +621,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       notificationDs.getRepository(NotificationInboxEntity),
       notificationDs.getRepository(PushDeliveryEntity),
       notificationDs.getRepository(TripReminderEntity),
+      notificationDs.getRepository(DevicePushTokenEntity),
+      notificationDs.getRepository(DeliveryFailureEntity),
     );
     const emailsSent: { to: string; subject: string; text: string }[] = [];
     const emailSenderStub = {
@@ -612,6 +635,13 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       {} as never,
       clsStub,
     );
+    // Redis reports unavailable, so the count comes straight from Postgres and
+    // the assertions below stay exact rather than depending on a cache.
+    const unreadCount = new UnreadCountService(
+      { get: async () => null, increment: async () => null } as never,
+      { isAvailable: () => false } as never,
+      inboxRepo,
+    );
     const notificationDisruptionService = new TripDisruptionNotificationsService(
       inboxRepo,
       recipientsService,
@@ -619,13 +649,22 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       new PushSimulatorService(inboxRepo),
       notificationUow,
       notificationOutbox,
+      unreadCount,
     );
     const notificationDisruptionConsumer = new TripDisruptionNotificationsConsumer(
       notificationDisruptionService,
     );
+    // Real fan-out: this exercises the inbox entry and push alongside the email.
+    const bookingOutcomeNotifications = new BookingOutcomeNotificationsService(
+      inboxRepo,
+      new PushSimulatorService(inboxRepo),
+      notificationUow,
+      unreadCount,
+    );
     const notificationRefundCompletedConsumer = new NotificationRefundCompletedConsumer(
       recipientsService,
       emailSenderStub as never,
+      bookingOutcomeNotifications,
     );
 
     // 4. Test fee shares exactness via real TicketIssuerService (3 x 6550 EGP + 1376 fee = 21026)
@@ -1060,6 +1099,18 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     expect(cancelRetry.alreadyCancelled).toBe(true);
     expect(cancelRetry.cancellationId).toBe(cancelRes.cancellationId);
 
+    // The same key replays the stored response instead of reading the trip
+    // row, which is a different branch and the one that serves a timed-out
+    // retry. It is only meaningful if the saved fields survive the round trip.
+    const cancelSameKey = await catalogDisruptionService.cancelTrip(
+      { tripId: TRIP_916_ID, reason: 'track maintenance' },
+      'cancel-idem-1',
+      OPERATOR_ID,
+    );
+    expect(cancelSameKey.cancellationId).toBe(cancelRes.cancellationId);
+    expect(cancelSameKey.tripId).toBe(TRIP_916_ID);
+    expect(cancelSameKey.trainNumber).toBe(cancelRes.trainNumber);
+
     // Delaying cancelled trip refused
     await expect(
       catalogDisruptionService.delayTrip(
@@ -1083,8 +1134,11 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     );
     expect(postSearch.trips).toHaveLength(0);
     expect(postSearch.emptyResult?.reason).toBeDefined();
-    // Availability Redis cache key was busted
-    expect(await cacheAside.get(availKey)).toBeNull();
+    // Cancellation bumps the availability version, moving readers to fresh
+    // segment keys; the old version key itself is retained.
+    if (redis.isAvailable()) {
+      expect(await cacheAside.get(availKey)).toBe(2);
+    }
 
     // 8. Inventory closes trip, releases holds, leaves sold seat untouched, refuses subsequent hold from DB
     const [tripCancelEventRow] = await catalogDs.query(
@@ -1178,8 +1232,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     const card0 = toTicketCard(feeCardRows[0].ticket, new Date());
     expect(card0.refundStatus).toBe('In Progress');
     expect(card0.refundDate).toBe('Pending');
-    expect(card0.actions.share).toBe(false);
-    expect(card0.actions.download).toBe(false);
+    expect(card0.allowedActions.share).toBe(false);
+    expect(card0.allowedActions.download).toBe(false);
 
     // BOOK-4 confirm on voided ticket refuses with TRIP_CANCELLED
     await expect(
@@ -1364,8 +1418,12 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       limit: 10,
       language: 'en',
     });
-    expect(feeInbox.unreadCount).toBe(2); // 1 delay + 1 trip cancellation
+    // The fee account owns the delayed 917 booking too, and each delay
+    // sequence is its own notification: seq 1 (+45), seq 2 (+20), then the
+    // cancellation of its 916 booking.
+    expect(feeInbox.items).toHaveLength(3);
+    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(3);
     await inboxRepo.markRead(feeAccount, feeInbox.items[0].id);
-    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(1);
+    expect(await inboxRepo.getUnreadCount(feeAccount)).toBe(2);
   });
 });

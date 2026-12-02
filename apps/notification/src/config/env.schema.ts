@@ -66,6 +66,14 @@ export const notificationEnvSchema = commonEnvSchema.keys({
     .integer()
     .min(1)
     .default(NOTIFICATION_DEFAULTS.claimLeaseSeconds),
+  // The push provider is simulated; these modes exercise its failure paths,
+  // including "the provider rejects every token for an hour".
+  PUSH_SIMULATOR_MODE: Joi.string()
+    .valid('deliver', 'fail', 'reject')
+    .default('deliver'),
+  // The 24h/2h reminders TA-112 scheduled are sent by a poll (TA-113).
+  REMINDER_DISPATCH_ENABLED: Joi.boolean().truthy('true').falsy('false').default(true),
+  REMINDER_POLL_INTERVAL_MS: Joi.number().integer().min(1000).default(60000),
 });
 
 export function notificationIdentityServiceKey(): string | undefined {

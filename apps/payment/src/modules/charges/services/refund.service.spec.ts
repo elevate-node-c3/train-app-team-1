@@ -1,12 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ErrorCode } from '@app/contracts';
 import { RefundService } from './refund.service.js';
 import { RefundExecutionWorker } from '../workers/refund-execution.worker.js';
-import { RefundRepository } from '../repositories/refund.repository.js';
-import { RefundAttemptRepository } from '../repositories/refund-attempt.repository.js';
-import { PaymentChargeRepository } from '../repositories/payment-charge.repository.js';
-import { StripeService } from '../../cards/services/stripe.service.js';
 
 describe('RefundService', () => {
   let refunds: any;
