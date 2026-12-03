@@ -1,20 +1,30 @@
 import type {
   CancelChargeRequest,
   CancelChargeResponse,
+  GetHoldRequest,
+  GetTripOperationalStateRequest,
+  HoldSnapshot,
   QuoteBookingRequest,
   QuoteBookingResponse,
+  RefundChargeRequest,
+  RefundChargeResponse,
+  SettleHoldRequest,
+  SettlementSnapshot,
   StartChargeRequest,
   StartChargeResponse,
+  TripOperationalStateResponse,
 } from '@app/contracts';
 import type { Observable } from 'rxjs';
 
 /**
- * Only catalog and payment are reached from here. Holds go through
- * BookingDraftService, which owns inventory's client, the booking key and the
- * version fencing; the passengers it resolved are already on the draft.
+ * Catalog, payment, and inventory's settlement RPC are reached from here.
+ * The hold's own lifecycle still goes through BookingDraftService, which owns
+ * inventory's hold client, the booking key and the version fencing; the
+ * confirmation saga only ever converts an existing hold into a sale.
  */
 export const CATALOG_FLOW_CLIENT = Symbol('CATALOG_FLOW_CLIENT');
 export const PAYMENT_FLOW_CLIENT = Symbol('PAYMENT_FLOW_CLIENT');
+export const INVENTORY_FLOW_CLIENT = Symbol('INVENTORY_FLOW_CLIENT');
 
 export interface CatalogFlowClient {
   quoteBooking(
@@ -22,6 +32,11 @@ export interface CatalogFlowClient {
     metadata?: unknown,
     options?: { deadline: number },
   ): Observable<QuoteBookingResponse>;
+  getTripOperationalState(
+    request: GetTripOperationalStateRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<TripOperationalStateResponse>;
 }
 
 export interface PaymentFlowClient {
@@ -35,4 +50,22 @@ export interface PaymentFlowClient {
     metadata?: unknown,
     options?: { deadline: number },
   ): Observable<CancelChargeResponse>;
+  refundCharge(
+    request: RefundChargeRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<RefundChargeResponse>;
+}
+
+export interface InventoryFlowClient {
+  releaseHold(
+    request: GetHoldRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<HoldSnapshot>;
+  settleHold(
+    request: SettleHoldRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<SettlementSnapshot>;
 }

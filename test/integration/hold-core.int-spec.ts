@@ -13,7 +13,7 @@ import { TypeOrmOutboxRepository } from '@app/messaging';
 
 import { HoldCoreError } from '../../apps/inventory/src/modules/seat-hold/hold-core.errors.js';
 import { HoldCoreRepository } from '../../apps/inventory/src/modules/seat-hold/hold-core.repository.js';
-import { HoldCoreService } from '../../apps/inventory/src/modules/seat-hold/hold-core.service.js';
+import { HoldCoreService } from '../../apps/inventory/src/modules/seat-hold/services/hold-core.service.js';
 import { HoldCreationGuard } from '../../apps/inventory/src/modules/seat-hold/hold-access.guard.js';
 import { SchemaReadinessGate } from '@app/common';
 import { SeatPlanRepository } from '../../apps/inventory/src/modules/seats/repositories/seat-plan.repository.js';
@@ -625,7 +625,7 @@ describe('MT-15 replay and MT-19 release fencing', () => {
   it('releases by key, is retry-safe, and fences an unknown-key late create', async () => {
     const trip = await seedTrip({ departureAt: atIn(120) });
     const req = request([leg(trip)], [passenger('p-1', 'token-1')]);
-    const created = await service.createHold(req);
+    await service.createHold(req);
 
     const released = await service.releaseHold({
       ownerId: req.ownerId,

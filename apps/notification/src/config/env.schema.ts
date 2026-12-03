@@ -42,6 +42,8 @@ const retryDelays = Joi.string()
   .messages({ 'any.custom': '{{#message}}' });
 
 export const notificationEnvSchema = commonEnvSchema.keys({
+  IDENTITY_GRPC_URL: Joi.string().empty('').default('identity:50051'),
+  NOTIFICATION_IDENTITY_SERVICE_KEY: Joi.string().empty('').min(32).optional(),
   SMTP_HOST: Joi.string().required().messages({
     'any.required': "Missing required environment variable 'SMTP_HOST'",
   }),
@@ -64,4 +66,16 @@ export const notificationEnvSchema = commonEnvSchema.keys({
     .integer()
     .min(1)
     .default(NOTIFICATION_DEFAULTS.claimLeaseSeconds),
+  // The push provider is simulated; these modes exercise its failure paths,
+  // including "the provider rejects every token for an hour".
+  PUSH_SIMULATOR_MODE: Joi.string()
+    .valid('deliver', 'fail', 'reject')
+    .default('deliver'),
+  // The 24h/2h reminders TA-112 scheduled are sent by a poll (TA-113).
+  REMINDER_DISPATCH_ENABLED: Joi.boolean().truthy('true').falsy('false').default(true),
+  REMINDER_POLL_INTERVAL_MS: Joi.number().integer().min(1000).default(60000),
 });
+
+export function notificationIdentityServiceKey(): string | undefined {
+  return process.env.NOTIFICATION_IDENTITY_SERVICE_KEY;
+}

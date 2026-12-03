@@ -8,7 +8,11 @@ import {
   Min,
   IsOptional,
 } from 'class-validator';
-import type { CancelChargeRequest, StartChargeRequest } from '@app/contracts';
+import type {
+  CancelChargeRequest,
+  RefundChargeRequest,
+  StartChargeRequest,
+} from '@app/contracts';
 
 /** payment_charge.currency carries a CHECK for this one value. */
 export const SUPPORTED_CURRENCIES = ['EGP'] as const;
@@ -58,4 +62,25 @@ export class CancelChargeRequestDto implements CancelChargeRequest {
   @IsNotEmpty()
   @MaxLength(MAX_IDEMPOTENCY_KEY_LENGTH)
   idempotencyKey!: string;
+}
+
+export class RefundChargeRequestDto implements RefundChargeRequest {
+  @IsUUID()
+  bookingReference!: string;
+
+  /** CHECK (amount_piastres > 0), and piastres are indivisible. */
+  @IsInt()
+  @Min(1)
+  amountPiastres!: number;
+
+  @IsUUID()
+  paymentReference!: string;
+
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(MAX_IDEMPOTENCY_KEY_LENGTH)
+  idempotencyKey!: string;
+
+  @IsUUID()
+  accountId!: string;
 }

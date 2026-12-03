@@ -50,4 +50,10 @@ export class TripStopEntity {
 
   @Column({ name: 'departure_at', type: 'timestamptz', nullable: true })
   departureAt!: Date | null;
+
+  @Column({ name: 'arrival_delay_minutes', type: 'integer', default: 0 })
+  arrivalDelayMinutes!: number;
+
+  @Column({ name: 'departure_delay_minutes', type: 'integer', default: 0 })
+  departureDelayMinutes!: number;
 }

@@ -816,6 +816,40 @@ export const DETAIL_MESSAGE: Record<string, { ar: string; en: string }> = {
     ar: 'اختر قطار عودة يغادر بعد وصولك.',
     en: 'Choose a return train that leaves after you arrive.',
   },
+  ISSUE_TRIP_NOT_FOUND: {
+    ar: 'لم يتم العثور على رحلة مطابقة.',
+    en: 'No matching trip was found.',
+  },
+  ISSUE_TRIP_CANCELLATION_NOT_FOUND: {
+    ar: 'لم يتم العثور على سجل إلغاء لهذه الرحلة.',
+    en: 'No cancellation record was found for this trip.',
+  },
+  // Referenced by booking's tripCancelledError; the catalogue guard requires
+  // both languages, and without the key that refusal cannot be rendered.
+  ISSUE_TRIP_CANCELLED_BY_ENR: {
+    ar: 'تم إلغاء هذه الرحلة من قبل الهيئة القومية لسكك حديد مصر.',
+    en: 'This trip was cancelled by ENR.',
+  },
+  ISSUE_TRIP_NOT_PUBLISHED: {
+    ar: 'هذه الرحلة ليست في حالة منشورة.',
+    en: 'This trip is not in a published state.',
+  },
+  ISSUE_TRIP_CANCELLED: {
+    ar: 'تم إلغاء هذه الرحلة من قبل هيئة السكك الحديدية.',
+    en: 'This trip was cancelled by ENR.',
+  },
+  ISSUE_TRIP_ALREADY_CANCELLED: {
+    ar: 'تم إلغاء هذه الرحلة بالفعل.',
+    en: 'This trip is already cancelled.',
+  },
+  ISSUE_TRIP_ALREADY_DEPARTED: {
+    ar: 'غادرت هذه الرحلة محطتها الأولى بالفعل.',
+    en: 'This trip has already departed its first stop.',
+  },
+  ISSUE_TRIP_ALREADY_ARRIVED: {
+    ar: 'وصلت هذه الرحلة إلى محطتها النهائية بالفعل.',
+    en: 'This trip has already arrived at its final stop.',
+  },
 };
 
 export function resolveDetailText(

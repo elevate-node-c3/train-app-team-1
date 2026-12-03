@@ -51,7 +51,9 @@ describe('the operations audit trail', () => {
 
   beforeEach(async () => {
     // TRUNCATE bypasses the append-only trigger that rejects DELETE.
-    await source.query('TRUNCATE TABLE operations_audit');
+    await source.query(
+      'TRUNCATE TABLE operations_audit_outcome, operations_audit',
+    );
   });
 
   afterAll(async () => {

@@ -57,6 +57,12 @@ service CatalogService {
 
   // Booking's catalog quote call has an 1800ms client deadline.
   rpc QuoteBooking (QuoteBookingRequest) returns (QuoteBookingResponse);
+
+  // Trip disruption operations (ENR operator only).
+  rpc CancelTrip (CancelTripRequest) returns (CancelTripResponse);
+  rpc GetTripCancellation (GetTripCancellationRequest) returns (TripCancellationProgressResponse);
+  rpc DelayTrip (DelayTripRequest) returns (DelayTripResponse);
+  rpc GetTripOperationalState (GetTripOperationalStateRequest) returns (TripOperationalStateResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -281,8 +287,10 @@ message TripResult {
   bool soldOut = 10;
 
   Money fare = 11;  // excludes the booking fee
+  optional int32 departureDelayMinutes = 12;
+  optional int32 arrivalDelayMinutes = 13;
 
-  reserved 12 to 29;  // amenities, per-coach breakdown, cheapest-class hint
+  reserved 14 to 29;  // amenities, per-coach breakdown, cheapest-class hint
 }
 
 message TravelClass {
@@ -351,6 +359,8 @@ message TripStop {
 
   bool boarding = 5;
   bool alighting = 6;
+  optional int32 arrivalDelayMinutes = 7;
+  optional int32 departureDelayMinutes = 8;
 }
 
 message TripStopsResponse {
@@ -612,4 +622,99 @@ message QuotedLeg {
 message QuoteBookingResponse {
   TravelClass travelClass = 1;
   repeated QuotedLeg legs = 2;  // in request order
+}
+
+// ---------------------------------------------------------------------------
+// Trip disruption operations (Cancel & Delay)
+// ---------------------------------------------------------------------------
+
+message CancelTripRequest {
+  optional string tripId = 1;
+  optional int32 trainNumber = 2;
+  optional string serviceDate = 3;
+  string reason = 4;
+}
+
+message TripCancellationProgress {
+  string cancellationId = 1;
+  string tripId = 2;
+  string status = 3;
+  optional int32 totalTickets = 4;
+  optional int32 totalBookings = 5;
+  int32 voidedTickets = 6;
+  int32 refundedCount = 7;
+  int32 pendingCount = 8;
+  int32 failedCount = 9;
+  int32 notifiedBookings = 10;
+  optional int32 totalAffectedBookings = 11;
+  bool seatsClosed = 12;
+  bool finished = 13;
+  string reason = 14;
+  string cancelledAt = 15;
+  optional string finishedAt = 16;
+}
+
+message CancelTripResponse {
+  string cancellationId = 1;
+  string tripId = 2;
+  int32 trainNumber = 3;
+  string serviceDate = 4;
+  string reason = 5;
+  bool alreadyCancelled = 6;
+  TripCancellationProgress progress = 7;
+}
+
+message GetTripCancellationRequest {
+  optional string tripId = 1;
+  optional string cancellationId = 2;
+}
+
+message TripCancellationProgressResponse {
+  TripCancellationProgress progress = 1;
+}
+
+message DelayTripRequest {
+  optional string tripId = 1;
+  optional int32 trainNumber = 2;
+  optional string serviceDate = 3;
+  string fromStationId = 4;
+  int32 delayMinutes = 5;
+  optional string reason = 6;
+}
+
+message DelayedTripStopInfo {
+  string stationId = 1;
+  LocalizedName name = 2;
+  int32 position = 3;
+  optional CivilDateTime scheduledArrival = 4;
+  optional CivilDateTime scheduledDeparture = 5;
+  optional CivilDateTime effectiveArrival = 6;
+  optional CivilDateTime effectiveDeparture = 7;
+  int32 arrivalDelayMinutes = 8;
+  int32 departureDelayMinutes = 9;
+}
+
+message DelayTripResponse {
+  string delayId = 1;
+  string auditId = 2;
+  string tripId = 3;
+  int32 trainNumber = 4;
+  string serviceDate = 5;
+  int32 delaySequence = 6;
+  string fromStationId = 7;
+  int32 appliedDelayMinutes = 8;
+  int32 cumulativeDelayAtStopMinutes = 9;
+  repeated DelayedTripStopInfo stops = 10;
+}
+
+message GetTripOperationalStateRequest {
+  string tripId = 1;
+}
+
+message TripOperationalStateResponse {
+  string tripId = 1;
+  string status = 2;
+  optional string cancellationId = 3;
+  optional string cancelledAt = 4;
+  int32 delaySequence = 5;
 }

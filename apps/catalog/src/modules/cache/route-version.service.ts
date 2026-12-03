@@ -76,4 +76,25 @@ export class RouteVersionService {
       return nextFallback;
     }
   }
+
+  /**
+   * Strict variant for durable invalidation consumers: throws if Redis cannot
+   * be updated so AMQP retry / pending-invalidation recovery preserves consistency.
+   */
+  async incrementRouteVersionStrict(
+    originStationId: string,
+    destinationStationId: string,
+  ): Promise<number> {
+    const key = routeVersionKey(originStationId, destinationStationId);
+    const client = this.redis.isAvailable() ? this.redis.getClient() : null;
+    if (!client) {
+      throw new Error(`Redis unavailable while incrementing ${key}`);
+    }
+    let newVersion = await client.incr(key);
+    if (newVersion === 1) {
+      newVersion = await client.incr(key);
+    }
+    this.fallbackVersions.set(key, newVersion);
+    return newVersion;
+  }
 }

@@ -26,7 +26,8 @@ const FORBIDDEN_CARD_KEYS = new Set([
   'cardsecuritycode',
   'securityvalue',
   'cardcode',
-  'code',
+  // Verification codes are valid in non-card payloads; card-specific aliases
+  // normalise to entries above and stay forbidden.
   'verificationvalue',
   'expiry',
   'expirydate',

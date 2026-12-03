@@ -11,8 +11,16 @@ import {
   CATALOG_SERVICE_NAME,
   civilDateTimeOf,
   ErrorCode,
+  type CancelTripRequest,
+  type CancelTripResponse,
   type CivilDateTime,
+  type DelayTripRequest,
+  type DelayTripResponse,
+  type GetTripCancellationRequest,
+  type GetTripOperationalStateRequest,
   type PublishTimetableRequest,
+  type TripCancellationProgressResponse,
+  type TripOperationalStateResponse,
   type ValidationIssueRef,
 } from '@app/contracts';
 
@@ -25,9 +33,10 @@ import type {
 } from './services/fare-change.service.js';
 import { FareChangeService } from './services/fare-change.service.js';
 import type { OperationsAuditEntity } from './entities/operations-audit.entity.js';
-import type { OperationsAuditFilter } from './operations-audit.types.js';
+import type { OperationsAuditFilter } from './types/operations-audit.types.js';
 import { OperationsAuditService } from './services/operations-audit.service.js';
 import { TimetablePublishService } from './services/timetable-publish.service.js';
+import { TripDisruptionService } from './services/trip-disruption.service.js';
 
 /** The header the operator's `Idempotency-Key` travels as, lower-cased by grpc-js. */
 const IDEMPOTENCY_KEY_METADATA_KEY = 'idempotency-key';
@@ -168,6 +177,7 @@ export class OperationsGrpcController {
     private readonly fareChange: FareChangeService,
     private readonly audit: OperationsAuditService,
     private readonly cls: ClsService,
+    private readonly disruption: TripDisruptionService,
   ) {}
 
   @GrpcMethod(CATALOG_SERVICE_NAME, 'PublishTimetable')
@@ -232,6 +242,62 @@ export class OperationsGrpcController {
         entries: page.entries.map(toAuditEntryRpc),
         nextCursor: page.nextCursor ?? undefined,
       };
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(CATALOG_SERVICE_NAME, 'CancelTrip')
+  async cancelTrip(
+    request: CancelTripRequest,
+    metadata?: Metadata,
+  ): Promise<CancelTripResponse> {
+    try {
+      const { actorAccountId, idempotencyKey } = this.requireActor(metadata);
+      return await this.disruption.cancelTrip(
+        request,
+        idempotencyKey,
+        actorAccountId,
+      );
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(CATALOG_SERVICE_NAME, 'GetTripCancellation')
+  async getTripCancellation(
+    request: GetTripCancellationRequest,
+  ): Promise<TripCancellationProgressResponse> {
+    try {
+      return await this.disruption.getTripCancellation(request);
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(CATALOG_SERVICE_NAME, 'DelayTrip')
+  async delayTrip(
+    request: DelayTripRequest,
+    metadata?: Metadata,
+  ): Promise<DelayTripResponse> {
+    try {
+      const { actorAccountId, idempotencyKey } = this.requireActor(metadata);
+      return await this.disruption.delayTrip(
+        request,
+        idempotencyKey,
+        actorAccountId,
+      );
+    } catch (error: unknown) {
+      throw toRpcException(error);
+    }
+  }
+
+  @GrpcMethod(CATALOG_SERVICE_NAME, 'GetTripOperationalState')
+  async getTripOperationalState(
+    request: GetTripOperationalStateRequest,
+  ): Promise<TripOperationalStateResponse> {
+    try {
+      return await this.disruption.getTripOperationalState(request.tripId);
     } catch (error: unknown) {
       throw toRpcException(error);
     }

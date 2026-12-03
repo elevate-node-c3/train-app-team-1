@@ -7,7 +7,15 @@ service PaymentService {
   rpc StartCharge (StartChargeRequest) returns (StartChargeResponse);
   // Cancellation compensation applies an 1800ms deadline and retries with the same key.
   rpc CancelCharge (CancelChargeRequest) returns (CancelChargeResponse);
+  // Refund compensation applies an 1800ms deadline and retries with the same key.
+  // amountPiastres lets the caller refund less than the full charge (TA-109:
+  // one ticket's fare share). TA-110 owns making the Stripe call real; payment
+  // creates a Pending refund and returns immediately; completion is webhook-driven.
+  rpc RefundCharge (RefundChargeRequest) returns (RefundChargeResponse);
 
+  // Operator failed-refund management (TA-110).
+  rpc ListFailedRefunds (ListFailedRefundsRequest) returns (ListFailedRefundsResponse);
+  rpc RetryRefund (RetryRefundRequest) returns (RetryRefundResponse);
   // Saved Cards
   rpc CreateSetupIntent (CreateSetupIntentRequest) returns (CreateSetupIntentResponse);
   rpc ConfirmSetup (ConfirmSetupRequest) returns (SavedCardResponse);
@@ -27,6 +35,7 @@ message StartChargeRequest {
 message StartChargeResponse {
   string paymentReference = 1;
   string status = 2;
+  string clientSecret = 3;
 }
 
 message CancelChargeRequest {
@@ -37,6 +46,55 @@ message CancelChargeRequest {
 
 message CancelChargeResponse {
   string status = 1;
+}
+
+message RefundChargeRequest {
+  string bookingReference = 1;
+  string paymentReference = 2;
+  string idempotencyKey = 3;
+  int32 amountPiastres = 4;
+  string accountId = 5;
+}
+
+message RefundChargeResponse {
+  // PENDING, ALREADY_PENDING, REFUNDED, or NOT_REFUNDABLE.
+  string status = 1;
+  string refundId = 2;
+  // What was actually returned, for booking to check against the locked total.
+  int32 amountPiastres = 3;
+  string failureCode = 4;
+  string refundedAtCairoDate = 5;
+}
+
+message ListFailedRefundsRequest {
+  int32 limit = 1;
+}
+
+message FailedRefundSummary {
+  string refundId = 1;
+  string bookingReference = 2;
+  string ticketId = 3;
+  string scope = 4;
+  int32 amountPiastres = 5;
+  string failureCode = 6;
+  string failureMessage = 7;
+  bool retryable = 8;
+  int32 attemptNumber = 9;
+  string createdAt = 10;
+}
+
+message ListFailedRefundsResponse {
+  repeated FailedRefundSummary refunds = 1;
+}
+
+message RetryRefundRequest {
+  string refundId = 1;
+}
+
+message RetryRefundResponse {
+  string refundId = 1;
+  string status = 2;
+  int32 attemptNumber = 3;
 }
 
 message CreateSetupIntentRequest {

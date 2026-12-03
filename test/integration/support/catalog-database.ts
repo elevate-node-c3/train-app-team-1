@@ -7,6 +7,8 @@ import { DatedTripEntity } from '../../../apps/catalog/src/modules/trips/entitie
 import { FareEntity } from '../../../apps/catalog/src/modules/fares/entities/fare.entity.js';
 import { GovernorateEntity } from '../../../apps/catalog/src/modules/stations/entities/governorate.entity.js';
 import { OperationsAuditEntity } from '../../../apps/catalog/src/modules/operations/entities/operations-audit.entity.js';
+import { OperationsAuditOutcomeEntity } from '../../../apps/catalog/src/modules/operations/entities/operations-audit-outcome.entity.js';
+import { CatalogCacheInvalidationPendingEntity } from '../../../apps/catalog/src/modules/invalidation/entities/catalog-cache-invalidation-pending.entity.js';
 import { OperationsRequestEntity } from '../../../apps/catalog/src/modules/operations/entities/operations-request.entity.js';
 import { RecentSearchEntity } from '../../../apps/catalog/src/modules/recent-searches/entities/recent-search.entity.js';
 import { StationEntity } from '../../../apps/catalog/src/modules/stations/entities/station.entity.js';
@@ -30,6 +32,10 @@ export const CATALOG_DATABASE_URL =
 
 /** Every catalog table, children before parents, for truncation. */
 export const CATALOG_TABLES = [
+  'catalog_cache_invalidation_pending',
+  'operations_audit_outcome',
+  'operations_audit',
+  'operations_request',
   'recent_search',
   'trip_stop',
   'dated_trip',
@@ -125,6 +131,8 @@ export async function catalogDataSource(): Promise<DataSource> {
       TripStopEntity,
       RecentSearchEntity,
       OperationsAuditEntity,
+      OperationsAuditOutcomeEntity,
+      CatalogCacheInvalidationPendingEntity,
       OperationsRequestEntity,
     ],
     extra: { connectionTimeoutMillis: 5000 },

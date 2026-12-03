@@ -1040,6 +1040,9 @@
                   "    const json = pm.response.json();",
                   "    pm.expect(json.success).to.be.true;",
                   "    pm.expect(json.data.passengers).to.be.an(\"array\");",
+                  "    if (json.data.passengers.length > 0) {",
+                  "        pm.environment.set(\"passengerId\", json.data.passengers[0].id);",
+                  "    }",
                   "});"
                 ],
                 "type": "text/javascript"
@@ -4071,6 +4074,739 @@
             "description": "Replays the exact publish body under the same `Idempotency-Key`. The response is byte-for-byte the stored first answer and no second timetable version is written."
           },
           "response": []
+        },
+        {
+          "name": "Verify Operator Role",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Role is operator\", () => pm.expect(pm.response.json().data.role).to.eql(\"operator\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/staff/operator",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "staff",
+                "operator"
+              ]
+            },
+            "description": "Live: Verifies the current bearer token carries the operator role (BR-01)."
+          },
+          "response": []
+        },
+        {
+          "name": "List Failed Refunds (TA-110)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Failed refunds list returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.refunds).to.be.an(\"array\");",
+                  "    const retryable = data.refunds.find(r => r.retryable);",
+                  "    if (retryable) pm.environment.set(\"refundId\", retryable.refundId);",
+                  "    else if (data.refunds.length > 0) pm.environment.set(\"refundId\", data.refunds[0].refundId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/refunds?limit=50",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "refunds"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "50"
+                }
+              ]
+            },
+            "description": "Live (TA-110): Lists failed refunds visible to operators (BR-46)."
+          },
+          "response": []
+        },
+        {
+          "name": "Retry Failed Refund (TA-110)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"refundRetryKey\", \"postman-refund-retry-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Retry queued\", () => {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.refundId).to.eql(pm.environment.get(\"refundId\"));",
+                  "    pm.expect(data.status).to.be.a(\"string\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{refundRetryKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/refunds/{{refundId}}/retry",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "refunds",
+                "{{refundId}}",
+                "retry"
+              ]
+            },
+            "description": "Live (TA-110): Operator-triggered manual retry of a retryable failed refund."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Operations - Trip Delay & Cancellation [Planned Sprint 5]",
+      "description": "[PLANNED — defined in implementation_plan.md, not yet implemented in backend services]\n\nCovers ENR single-action trip cancellation, live progress polling across 400 tickets / 150 bookings, accumulative per-stop delays, BR-52 audit completion, and operator RBAC refusal.",
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const pad = (n) => String(n).padStart(2, \"0\");",
+              "const asCivilDate = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;",
+              "const cairoNow = new Date(new Date().toLocaleString(\"en-US\", { timeZone: \"Africa/Cairo\" }));",
+              "if (!pm.environment.get(\"disruptionServiceDate\")) {",
+              "    const dt = new Date(cairoNow); dt.setDate(dt.getDate() + 3);",
+              "    pm.environment.set(\"disruptionServiceDate\", asCivilDate(dt));",
+              "}"
+            ]
+          }
+        }
+      ],
+      "item": [
+        {
+          "name": "Operator Sign In",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Operator token saved\", function () {",
+                  "    const tokens = pm.response.json().data.tokens;",
+                  "    pm.environment.set(\"accessToken\", tokens.accessToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{operatorEmail}}\",\n  \"password\": \"{{operatorPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/sign-in",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "sign-in"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Delay Trip (+45m from Banha)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"disruptionDelayKey\", \"postman-delay-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Delay applied accumulatively\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.appliedDelayMinutes).to.eql(45);",
+                  "    pm.environment.set(\"disruptionTripId\", data.tripId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{disruptionDelayKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trainNumber\": 916,\n  \"serviceDate\": \"{{disruptionServiceDate}}\",\n  \"fromStationId\": \"{{disruptionFromStationId}}\",\n  \"delayMinutes\": 45,\n  \"reason\": \"signal fault\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/delay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "delay"
+              ]
+            },
+            "description": "[Planned] Shifts Banha departure and all later stops by 45 minutes."
+          },
+          "response": []
+        },
+        {
+          "name": "Delay Trip Again (+20m Cumulative = 65m)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"disruptionDelayKey\", \"postman-delay-2-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Cumulative delay is 65 minutes\", () => pm.expect(pm.response.json().data.cumulativeDelayAtStopMinutes).to.eql(65));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{disruptionDelayKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trainNumber\": 916,\n  \"serviceDate\": \"{{disruptionServiceDate}}\",\n  \"fromStationId\": \"{{disruptionFromStationId}}\",\n  \"delayMinutes\": 20,\n  \"reason\": \"extended signal fault\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/delay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "delay"
+              ]
+            },
+            "description": "[Planned] Opens free 100% fare cancellation (BOOK-4) for passengers boarding at or after Banha (>= 60m)."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Trip (By Train Number & Date)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"disruptionCancelKey\", \"postman-cancel-trip-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 202 Accepted\", () => pm.response.to.have.status(202));",
+                  "pm.test(\"Cancellation accepted\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.cancellationId).to.be.a(\"string\");",
+                  "    pm.environment.set(\"disruptionCancellationId\", data.cancellationId);",
+                  "    pm.environment.set(\"disruptionTripId\", data.tripId);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{disruptionCancelKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trainNumber\": 916,\n  \"serviceDate\": \"{{disruptionServiceDate}}\",\n  \"reason\": \"track maintenance\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "cancel"
+              ]
+            },
+            "description": "[Planned] Accepts trip cancellation at once (202) and starts background fan-out."
+          },
+          "response": []
+        },
+        {
+          "name": "Cancel Trip Retry (Safe Already-Cancelled Retry)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"disruptionCancelKey\", \"postman-cancel-trip-retry-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns existing cancellation safely\", function () {",
+                  "    pm.expect(pm.response.code).to.be.oneOf([200, 202]);",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.alreadyCancelled).to.be.true;",
+                  "    pm.expect(data.cancellationId).to.eql(pm.environment.get(\"disruptionCancellationId\"));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{disruptionCancelKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trainNumber\": 916,\n  \"serviceDate\": \"{{disruptionServiceDate}}\",\n  \"reason\": \"track maintenance\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "cancel"
+              ]
+            },
+            "description": "[Planned] Retrying with a new Idempotency-Key on an already-cancelled trip returns existing cancellation & progress."
+          },
+          "response": []
+        },
+        {
+          "name": "Poll Cancellation Progress (By Trip ID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Progress counters present\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.have.property(\"voidedTickets\");",
+                  "    pm.expect(data).to.have.property(\"refundedCount\");",
+                  "    pm.expect(data).to.have.property(\"pendingCount\");",
+                  "    pm.expect(data).to.have.property(\"failedCount\");",
+                  "    pm.expect(data).to.have.property(\"notifiedBookings\");",
+                  "    pm.expect(data).to.have.property(\"finished\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/{{disruptionTripId}}/cancellation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "{{disruptionTripId}}",
+                "cancellation"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Poll Cancellation Progress (By Cancellation ID)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/cancellations/{{disruptionCancellationId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "cancellations",
+                "{{disruptionCancellationId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Read Operations Audit (Trip Cancel / Delay)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/audit?trainId={{operationsTrainId}}&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "audit"
+              ],
+              "query": [
+                {
+                  "key": "trainId",
+                  "value": "{{operationsTrainId}}"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Refusal - Traveller Token Calling Operations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 403 Forbidden\", () => pm.response.to.have.status(403));",
+                  "pm.test(\"ErrorCode is FORBIDDEN\", () => pm.expect(pm.response.json().error.code).to.eql(\"FORBIDDEN\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "postman-unauth-check",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trainNumber\": 916,\n  \"serviceDate\": \"{{disruptionServiceDate}}\",\n  \"reason\": \"unauthorized\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/trips/cancel",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "trips",
+                "cancel"
+              ]
+            },
+            "description": "[Planned] Run after signing in as a traveller; asserts BR-01 operator-only refusal."
+          },
+          "response": []
         }
       ]
     },
@@ -4314,6 +5050,1111 @@
               ]
             },
             "description": "Validates that client attempts to supply a coachNumber parameter at the root level are rejected with HTTP 400 INVALID_PAYLOAD."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Booking Checkout & Payment Flow (Gateway)",
+      "description": "Live (Sprint 4): Complete checkout state machine: Submit Booking (quote + price lock + atomic hold) -> Review -> Accept Terms -> Continue To Payment (Stripe PaymentIntent) -> Confirm via Stripe SDK -> Poll Confirmed Tickets (or Abandon).",
+      "item": [
+        {
+          "name": "Submit Booking (Hold & Price Lock)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"bookingIdempotencyKey\", \"postman-book-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201 Created\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Hold acquired and price locked\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.bookingReference).to.be.a(\"string\");",
+                  "    pm.expect(data.state).to.eql(\"seats_held\");",
+                  "    pm.expect(data.totalPiastres).to.be.above(0);",
+                  "    pm.environment.set(\"bookingReference\", data.bookingReference);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{bookingIdempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"legs\": [\n    {\n      \"tripId\": \"{{outboundTripId}}\",\n      \"travelClassId\": \"{{searchTravelClassId}}\",\n      \"originStationId\": \"{{searchFrom}}\",\n      \"destinationStationId\": \"{{searchTo}}\"\n    }\n  ],\n  \"passengerIds\": [\n    \"{{passengerId}}\"\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings"
+              ]
+            },
+            "description": "Requires bookable traveller access token, valid {{outboundTripId}} from Trip Search, and {{passengerId}} from Passengers."
+          },
+          "response": []
+        },
+        {
+          "name": "Review Booking / Poll Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Booking state returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.bookingReference).to.eql(pm.environment.get(\"bookingReference\"));",
+                  "    pm.expect(data.state).to.be.a(\"string\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingReference}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingReference}}"
+              ]
+            },
+            "description": "Polls current booking state (seats_held -> awaiting_payment -> confirming -> confirmed or refunded)."
+          },
+          "response": []
+        },
+        {
+          "name": "Accept Terms & Privacy Policy",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Terms accepted timestamp recorded\", () => pm.expect(pm.response.json().data.termsAcceptedAt).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingReference}}/terms-acceptance",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingReference}}",
+                "terms-acceptance"
+              ]
+            },
+            "description": "Mandatory before Continue To Payment."
+          },
+          "response": []
+        },
+        {
+          "name": "Continue To Payment (Start Charge)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"PaymentIntent created\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.state).to.eql(\"awaiting_payment\");",
+                  "    pm.expect(data.paymentReference).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(data.clientSecret).to.include(\"_secret_\");",
+                  "    pm.environment.set(\"paymentReference\", data.paymentReference);",
+                  "    pm.environment.set(\"paymentClientSecret\", data.clientSecret);",
+                  "    pm.environment.set(\"paymentIntentId\", data.clientSecret.split(\"_secret_\")[0]);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"savedCardId\": \"{{savedCardId}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingReference}}/payment",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingReference}}",
+                "payment"
+              ]
+            },
+            "description": "Starts Stripe PaymentIntent. Clear savedCardId in the body if paying without a saved card."
+          },
+          "response": []
+        },
+        {
+          "name": "Simulate Stripe PaymentIntent Confirmation (Test Card)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"PaymentIntent succeeded\", () => pm.expect(pm.response.json().status).to.eql(\"succeeded\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{stripeSecretKey}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/x-www-form-urlencoded",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "urlencoded",
+              "urlencoded": [
+                {
+                  "key": "payment_method",
+                  "value": "pm_card_visa",
+                  "type": "text"
+                },
+                {
+                  "key": "confirm",
+                  "value": "true",
+                  "type": "text"
+                },
+                {
+                  "key": "return_url",
+                  "value": "http://localhost:3000",
+                  "type": "text"
+                }
+              ]
+            },
+            "url": {
+              "raw": "https://api.stripe.com/v1/payment_intents/{{paymentIntentId}}/confirm",
+              "protocol": "https",
+              "host": [
+                "api",
+                "stripe",
+                "com"
+              ],
+              "path": [
+                "v1",
+                "payment_intents",
+                "{{paymentIntentId}}",
+                "confirm"
+              ]
+            },
+            "description": "Confirms the PaymentIntent directly in Stripe sandbox. Requires `stripe listen --forward-to localhost:3005/webhooks/stripe` (payment service) to deliver `payment_intent.succeeded` and trigger the confirmation saga."
+          },
+          "response": []
+        },
+        {
+          "name": "Abandon Booking (Release Hold)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Booking abandoned\", () => pm.expect(pm.response.json().data.state).to.eql(\"abandoned\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/bookings/{{bookingReference}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "bookings",
+                "{{bookingReference}}"
+              ]
+            },
+            "description": "Immediately releases held seats before expiry (BR-25)."
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Tickets, Cancellation (BOOK-4) & Conductor Verification (Gateway)",
+      "description": "Live (Sprint 4 - TA-108 & TA-109): Traveller ticket listing (Paid / Canceled), QR, Share link, PDF download, BOOK-4 preview & confirm cancellation, and Conductor online/offline ticket verification.",
+      "item": [
+        {
+          "name": "List Paid Tickets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Paid tickets page returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.tickets).to.be.an(\"array\");",
+                  "    if (data.tickets.length > 0) {",
+                  "        pm.environment.set(\"ticketId\", data.tickets[0].ticketId);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/paid?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "paid"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Lists active tickets sorted upcoming-first (BR-40). Captures first ticketId into {{ticketId}}."
+          },
+          "response": []
+        },
+        {
+          "name": "List Cancelled & Voided Tickets",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Cancelled/voided tickets page returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.tickets).to.be.an(\"array\");",
+                  "    if (data.tickets.length > 0) {",
+                  "        pm.expect([\"cancelled\", \"voided\"]).to.include(data.tickets[0].status);",
+                  "    }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/cancelled?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "cancelled"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Lists traveller-cancelled and ENR-voided tickets with PAY-3 refundStatus / refundDate."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Ticket QR",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Signed QR payload returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.payload).to.be.a(\"string\").and.not.empty;",
+                  "    pm.expect(data.image).to.include(\"data:image/png;base64,\");",
+                  "    pm.environment.set(\"ticketQrPayload\", data.payload);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/qr",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "{{ticketId}}",
+                "qr"
+              ]
+            },
+            "description": "Returns Ed25519-signed QR JWS and PNG data URL. Refused (TICKET_NOT_ACTIVE) once cancelled or voided."
+          },
+          "response": []
+        },
+        {
+          "name": "Create Share Link",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 201\", () => pm.response.to.have.status(201));",
+                  "pm.test(\"Share token created\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.token).to.be.a(\"string\").and.not.empty;",
+                  "    pm.environment.set(\"shareToken\", data.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/share-link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "{{ticketId}}",
+                "share-link"
+              ]
+            },
+            "description": "Creates read-only share token expiring at passenger arrival (BR-39)."
+          },
+          "response": []
+        },
+        {
+          "name": "Open Shared Ticket (Public)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Shared ticket omits National ID\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.ticketNumber).to.be.a(\"string\");",
+                  "    pm.expect(data).to.not.have.property(\"nationalIdLast4\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/shared-tickets/{{shareToken}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "shared-tickets",
+                "{{shareToken}}"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Public read-only view. Returns 404 RESOURCE_NOT_FOUND once ticket is cancelled/voided or past arrival."
+          },
+          "response": []
+        },
+        {
+          "name": "Download Ticket PDF",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Content-Type is PDF\", () => pm.response.to.have.header(\"content-type\", /application\\/pdf/));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/pdf",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "{{ticketId}}",
+                "pdf"
+              ]
+            },
+            "description": "Downloads bilingual A5 PDF in Accept-Language (ar or en)."
+          },
+          "response": []
+        },
+        {
+          "name": "Preview Ticket Cancellation (BOOK-4)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Quote returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.have.property(\"allowed\");",
+                  "    if (data.allowed && data.tier) pm.environment.set(\"cancellationTier\", data.tier);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/cancellation-preview",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "{{ticketId}}",
+                "cancellation-preview"
+              ]
+            },
+            "description": "Previews BR-42 / BR-49a refund tier and refundPiastres (excludes booking fee)."
+          },
+          "response": []
+        },
+        {
+          "name": "Confirm Ticket Cancellation (BOOK-4)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"ticketCancelKey\", \"postman-cancel-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Ticket cancelled\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect([\"CANCELLED\", \"ALREADY_CANCELLED\"]).to.include(data.status);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ticketCancelKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tier\": \"{{cancellationTier}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/tickets/{{ticketId}}/cancellation",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "tickets",
+                "{{ticketId}}",
+                "cancellation"
+              ]
+            },
+            "description": "Confirms traveller-initiated cancellation using previewed tier. Returns 409 CANCELLATION_OUTCOME_CHANGED if tier shifted between preview and confirm (BR-43)."
+          },
+          "response": []
+        },
+        {
+          "name": "Conductor Sign In",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Conductor signed in\", function () {",
+                  "    const tokens = pm.response.json().data.tokens;",
+                  "    pm.environment.set(\"accessToken\", tokens.accessToken);",
+                  "    pm.environment.set(\"refreshToken\", tokens.refreshToken);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{conductorEmail}}\",\n  \"password\": \"{{conductorPassword}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/sign-in",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "sign-in"
+              ]
+            },
+            "auth": {
+              "type": "noauth"
+            },
+            "description": "Signs in as seeded conductor (conductor@train.local). Re-sign in as traveller/operator afterwards when switching roles."
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Conductor Role",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Role is conductor\", () => pm.expect(pm.response.json().data.role).to.eql(\"conductor\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/staff/conductor",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "staff",
+                "conductor"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Verify Ticket Online (Conductor)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Verification verdict returned\", () => pm.expect(pm.response.json().data.result).to.be.oneOf([\"VALID\", \"CANCELLED\", \"VOIDED\"]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"qr\": \"{{ticketQrPayload}}\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ticket-verifications",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ticket-verifications"
+              ]
+            },
+            "description": "Online check against live ticket row (BR-38). Active -> VALID; cancelled -> CANCELLED; ENR voided -> VOIDED."
+          },
+          "response": []
+        },
+        {
+          "name": "Get Offline Verification Keys (Conductor)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Ed25519 public keys returned\", () => pm.expect(pm.response.json().data.keys).to.be.an(\"array\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/ticket-verifications/keys",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "ticket-verifications",
+                "keys"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "Notifications Inbox [Planned NOTIF-1]",
+      "description": "[PLANNED — defined in implementation_plan.md Phase 6/7]\n\nTraveller in-app notification inbox, unread badge count, and mark-as-read endpoints.",
+      "item": [
+        {
+          "name": "List Notifications",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Inbox items returned\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.items).to.be.an(\"array\");",
+                  "    if (data.items.length > 0) pm.environment.set(\"notificationId\", data.items[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Get Unread Count",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"unreadCount is integer\", () => pm.expect(pm.response.json().data.unreadCount).to.be.a(\"number\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/unread-count",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "unread-count"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Mark Notification Read",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/{{notificationId}}/read",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "{{notificationId}}",
+                "read"
+              ]
+            }
           },
           "response": []
         }

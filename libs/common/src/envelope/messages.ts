@@ -320,6 +320,54 @@ export const MESSAGE: Record<string, { ar: string; en: string }> = {
     ar: 'يجب الموافقة على الشروط والأحكام وسياسة الخصوصية قبل الدفع',
     en: 'Accept the Terms and Conditions and Privacy Policy before paying',
   },
+  [ErrorCode.TICKET_NOT_ACTIVE]: {
+    ar: 'هذا الإجراء غير متاح لتذكرة ملغاة أو انتهت رحلتها',
+    en: 'This action is not available for a cancelled or completed ticket',
+  },
+  [ErrorCode.TICKET_ALREADY_CANCELLED]: {
+    ar: 'هذه التذكرة ملغاة بالفعل',
+    en: 'This ticket is already cancelled',
+  },
+  [ErrorCode.CANCELLATION_WINDOW_CLOSED]: {
+    ar: 'انتهى وقت إلغاء هذه التذكرة',
+    en: 'The cancellation window for this ticket has closed',
+  },
+  [ErrorCode.CANCELLATION_OUTCOME_CHANGED]: {
+    ar: 'تغيرت نسبة الاسترداد منذ آخر مرة تحققت منها، يرجى المراجعة والتأكيد مرة أخرى',
+    en: 'The refund amount changed since you last checked — review and confirm again',
+  },
+  [ErrorCode.REFUND_LIMIT_EXCEEDED]: {
+    ar: 'يتجاوز هذا الاسترداد المبلغ المدفوع',
+    en: 'This refund would exceed the amount charged',
+  },
+  [ErrorCode.REFUND_NOT_FOUND]: {
+    ar: 'عملية الاسترداد غير موجودة',
+    en: 'Refund not found',
+  },
+  [ErrorCode.REFUND_NOT_RETRYABLE]: {
+    ar: 'عملية الاسترداد هذه غير قابلة لإعادة المحاولة',
+    en: 'This refund is not eligible for retry',
+  },
+  [ErrorCode.TRIP_CANCELLED]: {
+    ar: 'تم إلغاء هذه الرحلة من قبل هيئة السكك الحديدية',
+    en: 'This trip was cancelled by ENR',
+  },
+  [ErrorCode.TRIP_ALREADY_CANCELLED]: {
+    ar: 'تم إلغاء هذه الرحلة بالفعل ولا يمكن تعديلها أو تأخيرها',
+    en: 'This trip is already cancelled and cannot be delayed or modified',
+  },
+  [ErrorCode.TRIP_ALREADY_DEPARTED]: {
+    ar: 'لا يمكن إلغاء الرحلة بعد مغادرتها المحطة الأولى',
+    en: 'A trip cannot be cancelled after departing its first stop',
+  },
+  [ErrorCode.TRIP_ALREADY_ARRIVED]: {
+    ar: 'لا يمكن تأخير رحلة وصلت بالفعل إلى محطتها النهائية',
+    en: 'A trip cannot be delayed after arriving at its final stop',
+  },
+  REFUND_DELAYED: {
+    ar: 'تأخر تنفيذ الاسترداد، وسنحدّثك عند اكتماله',
+    en: 'The refund is delayed; we will update you when it completes',
+  },
 };
 
 /** Defaults to Arabic for missing, unsupported or wildcard Accept-Language. */

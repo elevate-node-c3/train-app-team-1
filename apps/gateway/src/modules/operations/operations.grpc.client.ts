@@ -3,6 +3,14 @@ import { ClsService } from 'nestjs-cls';
 import { firstValueFrom, timeout, type Observable } from 'rxjs';
 import type { Metadata } from '@grpc/grpc-js';
 import { createGrpcMetadataWithCaller, grpcStatusException } from '@app/common';
+import type {
+  CancelTripRequest,
+  CancelTripResponse,
+  DelayTripRequest,
+  DelayTripResponse,
+  GetTripCancellationRequest,
+  TripCancellationProgressResponse,
+} from '@app/contracts';
 
 import { parseCatalogBusinessError } from '../catalog/catalog-error.js';
 import {
@@ -14,7 +22,7 @@ import {
   type OperationsGrpcClient,
   type PublishTimetableGrpcRequest,
   type PublishTimetableGrpcResponse,
-} from './operations.types.js';
+} from './types/operations.types.js';
 
 /** Maximum wait for operations RPCs. */
 export const OPERATIONS_CALL_TIMEOUT_MS = 5000;
@@ -56,6 +64,32 @@ export class OperationsGrpcClientService {
   ): Promise<ListAuditEntriesGrpcResponse> {
     return this.call(undefined, (client, metadata, options) =>
       client.listAuditEntries(request, metadata, options),
+    );
+  }
+
+  async cancelTrip(
+    request: CancelTripRequest,
+    idempotencyKey?: string,
+  ): Promise<CancelTripResponse> {
+    return this.call(idempotencyKey, (client, metadata, options) =>
+      client.cancelTrip(request, metadata, options),
+    );
+  }
+
+  async getTripCancellation(
+    request: GetTripCancellationRequest,
+  ): Promise<TripCancellationProgressResponse> {
+    return this.call(undefined, (client, metadata, options) =>
+      client.getTripCancellation(request, metadata, options),
+    );
+  }
+
+  async delayTrip(
+    request: DelayTripRequest,
+    idempotencyKey?: string,
+  ): Promise<DelayTripResponse> {
+    return this.call(idempotencyKey, (client, metadata, options) =>
+      client.delayTrip(request, metadata, options),
     );
   }
 

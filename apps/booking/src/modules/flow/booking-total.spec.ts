@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  allocateFeeSharesPiastres,
   BOOKING_CURRENCY,
   BOOKING_FEE_PERCENT,
   bookingFeePiastres,
@@ -60,5 +61,27 @@ describe('booking fee and total (BR-31)', () => {
     expect(() => priceBooking([Number.MAX_SAFE_INTEGER], 1)).toThrow();
     expect(() => priceBooking([2_147_483_647], 1)).toThrow();
     expect(() => priceBooking([0], 1)).toThrow();
+  });
+
+  it('allocates exact fee shares across three 65.50 EGP tickets summing to 1376 and total 21026', () => {
+    const priced = priceBooking([6_550], 3);
+    expect(priced).toEqual({
+      fareTotalPiastres: 19_650,
+      bookingFeePiastres: 1_376,
+      totalPiastres: 21_026,
+    });
+    const shares = allocateFeeSharesPiastres([6_550, 6_550, 6_550], priced.bookingFeePiastres);
+    expect(shares).toEqual([459, 459, 458]);
+    expect(shares.reduce((a, b) => a + b, 0)).toBe(1_376);
+    const refunds = shares.map((s) => 6_550 + s);
+    expect(refunds.reduce((a, b) => a + b, 0)).toBe(21_026);
+  });
+
+  it('allocates exact fee shares across uneven round-trip leg fares', () => {
+    const priced = priceBooking([4_001, 6_113], 2);
+    const fares = [4_001, 4_001, 6_113, 6_113];
+    const shares = allocateFeeSharesPiastres(fares, priced.bookingFeePiastres);
+    expect(shares.reduce((a, b) => a + b, 0)).toBe(priced.bookingFeePiastres);
+    expect(shares.every((s) => Number.isInteger(s) && s >= 0)).toBe(true);
   });
 });

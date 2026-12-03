@@ -18,13 +18,14 @@ import type {
   PassengerSegmentRow,
   RouteServedProbe,
   TripSearchRow,
-} from '../trip-search.types.js';
+} from '../types/trip-search.types.js';
 
 interface RawSegmentRow {
   origin_station_id: string;
   destination_station_id: string;
   origin_departure_at: Date;
   destination_arrival_at: Date;
+  destination_arrival_delay_minutes: number;
 }
 
 interface RawRow {
@@ -37,10 +38,12 @@ interface RawRow {
   origin_name_en: string;
   origin_name_ar: string;
   origin_departure_at: Date;
+  origin_departure_delay_minutes: number;
   destination_station_id: string;
   destination_name_en: string;
   destination_name_ar: string;
   destination_arrival_at: Date;
+  destination_arrival_delay_minutes: number;
   travel_class_name_en: string;
   travel_class_name_ar: string;
   intermediate_stops: string | number;
@@ -131,10 +134,12 @@ export class TripSearchRepository {
       .addSelect('so.name_en', 'origin_name_en')
       .addSelect('so.name_ar', 'origin_name_ar')
       .addSelect('o.departure_at', 'origin_departure_at')
+      .addSelect('o.departure_delay_minutes', 'origin_departure_delay_minutes')
       .addSelect('d.station_id', 'destination_station_id')
       .addSelect('sd.name_en', 'destination_name_en')
       .addSelect('sd.name_ar', 'destination_name_ar')
       .addSelect('d.arrival_at', 'destination_arrival_at')
+      .addSelect('d.arrival_delay_minutes', 'destination_arrival_delay_minutes')
       .addSelect('tc.name_en', 'travel_class_name_en')
       .addSelect('tc.name_ar', 'travel_class_name_ar')
       // Count intermediate stops from dense positions; no extra join.
@@ -176,27 +181,37 @@ export class TripSearchRepository {
 
     return (
       raw
-        .map((row) => ({
-          tripId: row.trip_id,
-          trainNumber: Number(row.train_number),
-          trainTypeId: row.train_type_id,
-          trainTypeEn: row.train_type_en,
-          trainTypeAr: row.train_type_ar,
-          originStationId: row.origin_station_id,
-          originNameEn: row.origin_name_en,
-          originNameAr: row.origin_name_ar,
-          originDepartureAt: row.origin_departure_at,
-          destinationStationId: row.destination_station_id,
-          destinationNameEn: row.destination_name_en,
-          destinationNameAr: row.destination_name_ar,
-          destinationArrivalAt: row.destination_arrival_at,
-          travelClassNameEn: row.travel_class_name_en,
-          travelClassNameAr: row.travel_class_name_ar,
-          intermediateStops: Number(row.intermediate_stops),
-          classCapacity: Number(row.class_capacity),
-          farePiastres:
-            row.fare_piastres === null ? null : Number(row.fare_piastres),
-        }))
+        .map((row) => {
+          const depDelay = Number(row.origin_departure_delay_minutes ?? 0);
+          const arrDelay = Number(row.destination_arrival_delay_minutes ?? 0);
+          return {
+            tripId: row.trip_id,
+            trainNumber: Number(row.train_number),
+            trainTypeId: row.train_type_id,
+            trainTypeEn: row.train_type_en,
+            trainTypeAr: row.train_type_ar,
+            originStationId: row.origin_station_id,
+            originNameEn: row.origin_name_en,
+            originNameAr: row.origin_name_ar,
+            originDepartureAt: new Date(
+              row.origin_departure_at.getTime() + depDelay * 60_000,
+            ),
+            originDepartureDelayMinutes: depDelay,
+            destinationStationId: row.destination_station_id,
+            destinationNameEn: row.destination_name_en,
+            destinationNameAr: row.destination_name_ar,
+            destinationArrivalAt: new Date(
+              row.destination_arrival_at.getTime() + arrDelay * 60_000,
+            ),
+            destinationArrivalDelayMinutes: arrDelay,
+            travelClassNameEn: row.travel_class_name_en,
+            travelClassNameAr: row.travel_class_name_ar,
+            intermediateStops: Number(row.intermediate_stops),
+            classCapacity: Number(row.class_capacity),
+            farePiastres:
+              row.fare_piastres === null ? null : Number(row.fare_piastres),
+          };
+        })
         // No coach in the requested class means no result; sold-out trips still
         // have capacity and must remain in results.
         .filter((row) => row.classCapacity > 0)
@@ -237,6 +252,7 @@ export class TripSearchRepository {
       .addSelect('d.station_id', 'destination_station_id')
       .addSelect('o.departure_at', 'origin_departure_at')
       .addSelect('d.arrival_at', 'destination_arrival_at')
+      .addSelect('d.arrival_delay_minutes', 'destination_arrival_delay_minutes')
       .where('t.id = :tripId')
       .andWhere('t.status IN (:...sellableStatuses)')
       .orderBy('o.position', 'ASC')
@@ -252,11 +268,14 @@ export class TripSearchRepository {
 
     if (!raw) return null;
 
+    const arrDelay = Number(raw.destination_arrival_delay_minutes ?? 0);
     return {
       originStationId: raw.origin_station_id,
       destinationStationId: raw.destination_station_id,
       originDepartureAt: raw.origin_departure_at,
-      destinationArrivalAt: raw.destination_arrival_at,
+      destinationArrivalAt: new Date(
+        raw.destination_arrival_at.getTime() + arrDelay * 60_000,
+      ),
       cairoDepartureDate: cairoCivilDateOf(raw.origin_departure_at),
     };
   }

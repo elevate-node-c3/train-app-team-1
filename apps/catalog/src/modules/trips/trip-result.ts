@@ -100,5 +100,11 @@ export function toTripResult(
       amountMinor: trip.farePiastres ?? 0,
       currency: FARE_CURRENCY,
     },
+    ...(trip.departureDelayMinutes !== undefined
+      ? { departureDelayMinutes: trip.departureDelayMinutes }
+      : {}),
+    ...(trip.arrivalDelayMinutes !== undefined
+      ? { arrivalDelayMinutes: trip.arrivalDelayMinutes }
+      : {}),
   };
 }

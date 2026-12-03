@@ -28,7 +28,7 @@ import {
   parseEventEnvelope,
 } from '@app/messaging';
 import { HoldCoreRepository } from '../../../apps/inventory/src/modules/seat-hold/hold-core.repository.js';
-import { HoldCoreService } from '../../../apps/inventory/src/modules/seat-hold/hold-core.service.js';
+import { HoldCoreService } from '../../../apps/inventory/src/modules/seat-hold/services/hold-core.service.js';
 import { HoldExpiryWorker } from '../../../apps/inventory/src/modules/seat-hold/hold-expiry.worker.js';
 import { buildHoldEvent } from '../../../apps/inventory/src/modules/seat-hold/hold-events.factory.js';
 import { INVENTORY_DATABASE_URL } from './inventory-database.js';
@@ -483,9 +483,8 @@ export async function waitForSnapshot(
   do {
     snapshot = await expirySnapshot(source);
     if (ready(snapshot)) return snapshot;
-    if (performance.now() >= end) break;
     await new Promise((resolve) => setTimeout(resolve, 100));
-  } while (true);
+  } while (performance.now() < end);
   throw new Error(`TA-70 observation timed out: ${JSON.stringify(snapshot)}`);
 }
 
@@ -498,9 +497,10 @@ export interface CapturedHoldEvent {
 /** This owned quorum queue proves a durable route, not all consumer effects. */
 export async function holdEventCapture(previousQueue?: string) {
   const { rabbit } = isolatedHoldEndpoints();
-  const queue = previousQueue ?? `holds.expiry.capture.${randomUUID()}`;
+  const queue = previousQueue ?? `${CAPTURE_QUEUE_PREFIX}${randomUUID()}`;
   if (!/^holds\.expiry\.capture\.[0-9a-f-]{36}$/.test(queue))
     throw new Error('Only an owned TA-70 capture queue may be resumed');
+  await removeStaleExpiryCaptures(queue);
   const connection = await amqp.connect(rabbit, { timeout: 5_000 });
   const channel = await connection.createChannel();
   const records = new Map<string, CapturedHoldEvent>();
@@ -588,28 +588,87 @@ export async function holdEventCapture(previousQueue?: string) {
 
 export type HoldEventCapture = Awaited<ReturnType<typeof holdEventCapture>>;
 
-export async function rabbitManagement<T>(path: string): Promise<T> {
-  const { rabbit } = isolatedHoldEndpoints();
-  const url = new URL(rabbit);
-  // The management UI compose publishes beside the AMQP port.
-  const managementPort =
-    process.env.RABBITMQ_MANAGEMENT_PORT?.trim() || '15672';
-  const response = await fetch(`http://127.0.0.1:${managementPort}/api/${path}`, {
+/** The management UI compose publishes beside the AMQP port. */
+function managementUrl(path: string): string {
+  const port = process.env.RABBITMQ_MANAGEMENT_PORT?.trim() || '15672';
+  return `http://127.0.0.1:${port}/api/${path}`;
+}
+
+/** The same broker credentials the AMQP URL carries. */
+function managementAuthorization(): string {
+  const url = new URL(isolatedHoldEndpoints().rabbit);
+  const credentials = `${decodeURIComponent(url.username)}:${decodeURIComponent(url.password)}`;
+  return `Basic ${Buffer.from(credentials).toString('base64')}`;
+}
+
+export async function rabbitManagement<T = void>(
+  path: string,
+  options: {
+    method?: 'GET' | 'PUT' | 'DELETE';
+    body?: unknown;
+    allowMissing?: boolean;
+  } = {},
+): Promise<T> {
+  const response = await fetch(managementUrl(path), {
+    method: options.method ?? 'GET',
     headers: {
-      Authorization: `Basic ${Buffer.from(`${url.username}:${url.password}`).toString('base64')}`,
+      Authorization: managementAuthorization(),
+      ...(options.body === undefined
+        ? {}
+        : { 'Content-Type': 'application/json' }),
     },
+    ...(options.body === undefined
+      ? {}
+      : { body: JSON.stringify(options.body) }),
     signal: AbortSignal.timeout(5_000),
   });
+  if (response.status === 404 && options.allowMissing) return undefined as T;
   if (!response.ok)
     throw new Error(`Isolated RabbitMQ management returned ${response.status}`);
+  if (options.method === 'PUT' || options.method === 'DELETE')
+    return undefined as T;
   return response.json() as Promise<T>;
 }
 
+function managementVhostPath(): string {
+  const pathname = new URL(isolatedHoldEndpoints().rabbit).pathname;
+  return encodeURIComponent(decodeURIComponent(pathname.slice(1) || '/'));
+}
+
+/** The prefix every capture queue this fixture owns is named with. */
+const CAPTURE_QUEUE_PREFIX = 'holds.expiry.capture.';
+
+/**
+ * Delete capture queues left by an earlier run.
+ *
+ * The tier shares the development broker, so a run that was interrupted leaves
+ * its queue bound to the expiry route, and the next run's isolation assertion
+ * sees a binding it did not make. Only this fixture's own queues are removed,
+ * never the one it is about to use.
+ */
+export async function removeStaleExpiryCaptures(
+  keep?: string,
+): Promise<string[]> {
+  const vhost = managementVhostPath();
+  const queues = await rabbitManagement<{ name: string }[]>(`queues/${vhost}`);
+  const stale = queues
+    .map((entry) => entry.name)
+    .filter((name) => name.startsWith(CAPTURE_QUEUE_PREFIX) && name !== keep);
+
+  for (const name of stale) {
+    await rabbitManagement(`queues/${vhost}/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+      allowMissing: true,
+    });
+  }
+
+  return stale;
+}
+
 export async function assertNoExpiryBinding(): Promise<void> {
-  const bindings =
-    await rabbitManagement<
-      { source: string; destination: string; routing_key: string }[]
-    >('bindings/%2F');
+  const bindings = await rabbitManagement<
+    { source: string; destination: string; routing_key: string }[]
+  >(`bindings/${managementVhostPath()}`);
   const matches = (binding: string[], routing: string[]): boolean => {
     if (binding.length === 0) return routing.length === 0;
     if (binding[0] === '#')
