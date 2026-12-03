@@ -14,26 +14,51 @@ function reminder(overrides: Record<string, unknown> = {}) {
     id: 'reminder-1',
     bookingReference: '11111111-1111-4111-8111-111111111111',
     bookingCode: 'K7MQ2X',
-    ticketId: 'ticket-1',
     tripId: 'trip-1',
     accountId: ACCOUNT,
+    boardingStationId: 'boarding-1',
+    destinationStationId: 'destination-1',
+    trainNumber: 916,
+    scheduledDepartureAt: new Date('2099-01-10T12:30:00.000Z'),
+    effectiveDepartureAt: new Date('2099-01-10T12:30:00.000Z'),
+    remindAt: new Date('2026-01-01T00:00:00.000Z'),
     leadHours: 24,
     attempts: 1,
     originNameEn: 'El Raml Station',
     originNameAr: 'محطة الرمل',
     destinationNameEn: 'Ramsis Station',
     destinationNameAr: 'محطة رمسيس',
-    departureLocalDate: '2099-01-10',
-    departureLocalTime: '12:30',
+    passengers: [
+      {
+        ticketId: 'ticket-1',
+        passengerRef: 'passenger-1',
+        passengerName: 'Mina',
+        coachNumber: 5,
+        seatNumber: '44',
+      },
+      {
+        ticketId: 'ticket-2',
+        passengerRef: 'passenger-2',
+        passengerName: 'Nour',
+        coachNumber: 5,
+        seatNumber: '45',
+      },
+    ],
     ...overrides,
   };
 }
 
 function harness(due: Record<string, unknown>[], language: 'ar' | 'en' = 'en') {
   const repository = {
-    claimDueReminders: vi.fn(async () => due),
+    claimDueReminders: vi.fn(async () =>
+      due.map(({ id, attempts }) => ({ id, attempts })),
+    ),
+    reminderForDispatch: vi.fn(async (id: string) =>
+      due.find((item) => item.id === id),
+    ),
     markReminderSent: vi.fn(async () => {}),
     markReminderFailed: vi.fn(async () => {}),
+    dropReminder: vi.fn(async () => {}),
   } as unknown as NotificationInboxRepository;
 
   const recipients = {
@@ -70,7 +95,12 @@ describe('ReminderDispatchService', () => {
     const recorded = (outcomes.record as ReturnType<typeof vi.fn>).mock
       .calls[0][0];
     expect(recorded.kind).toBe('TRIP_REMINDER_24H');
-    expect(recorded.dedupKey).toBe('trip_reminder:ticket-1:24');
+    expect(recorded.dedupKey).toBe(
+      'trip_reminder:11111111-1111-4111-8111-111111111111:trip-1:boarding-1:destination-1:24',
+    );
+    expect(recorded.copy.pushBody).toContain('Train 916');
+    expect(recorded.copy.pushBody).toContain('Mina (Coach 5, Seat 44)');
+    expect(recorded.copy.pushBody).toContain('Nour (Coach 5, Seat 45)');
   });
 
   it('distinguishes the 2 hour reminder from the 24 hour one', async () => {
@@ -81,8 +111,48 @@ describe('ReminderDispatchService', () => {
     const recorded = (outcomes.record as ReturnType<typeof vi.fn>).mock
       .calls[0][0];
     expect(recorded.kind).toBe('TRIP_REMINDER_2H');
-    expect(recorded.dedupKey).toBe('trip_reminder:ticket-1:2');
+    expect(recorded.dedupKey).toBe(
+      'trip_reminder:11111111-1111-4111-8111-111111111111:trip-1:boarding-1:destination-1:2',
+    );
     expect(recorded.copy.titleEn).toBe('Your trip departs in 2 hours');
+  });
+
+  it('names only passengers still attached to the leg', async () => {
+    const { service, outcomes } = harness([
+      reminder({
+        passengers: [
+          {
+            ticketId: 'ticket-2',
+            passengerRef: 'passenger-2',
+            passengerName: 'Nour',
+            coachNumber: 5,
+            seatNumber: '45',
+          },
+        ],
+      }),
+    ]);
+
+    await service.runOnce();
+
+    const recorded = (outcomes.record as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(recorded.copy.bodyEn).toContain('Nour (Coach 5, Seat 45)');
+    expect(recorded.copy.bodyEn).not.toContain('Mina');
+  });
+
+  it('renders the delayed boarding instant in Cairo time', async () => {
+    const { service, outcomes } = harness([
+      reminder({
+        leadHours: 2,
+        effectiveDepartureAt: new Date('2027-01-27T07:25:00.000Z'),
+      }),
+    ]);
+
+    await service.runOnce();
+
+    const recorded = (outcomes.record as ReturnType<typeof vi.fn>).mock
+      .calls[0][0];
+    expect(recorded.copy.bodyEn).toContain('at 09:25');
   });
 
   it('writes the reminder in the account language', async () => {
@@ -136,8 +206,39 @@ describe('ReminderDispatchService', () => {
 
     expect(outcomes.record).not.toHaveBeenCalled();
     expect(emails.send).not.toHaveBeenCalled();
-    // Marked sent so it stops coming due forever; it could never be rendered.
-    expect(repository.markReminderSent).toHaveBeenCalledWith('reminder-1');
+    expect(repository.dropReminder).toHaveBeenCalledWith(
+      'reminder-1',
+      'missing_reminder_details',
+    );
+  });
+
+  it('drops reminders after boarding and does not send them', async () => {
+    const { service, repository, emails, outcomes } = harness([
+      reminder({
+        effectiveDepartureAt: new Date('2026-01-01T00:00:00.000Z'),
+      }),
+    ]);
+
+    await service.runOnce();
+
+    expect(repository.dropReminder).toHaveBeenCalledWith(
+      'reminder-1',
+      'boarding_departed',
+    );
+    expect(outcomes.record).not.toHaveBeenCalled();
+    expect(emails.send).not.toHaveBeenCalled();
+  });
+
+  it('does not send a claim whose time moved after a delay', async () => {
+    const { service, repository, emails, outcomes } = harness([
+      reminder({ remindAt: new Date('2099-01-10T10:30:00.000Z') }),
+    ]);
+
+    await service.runOnce();
+
+    expect(repository.markReminderSent).not.toHaveBeenCalled();
+    expect(outcomes.record).not.toHaveBeenCalled();
+    expect(emails.send).not.toHaveBeenCalled();
   });
 
   it('retires a reminder once its attempts are used up', async () => {

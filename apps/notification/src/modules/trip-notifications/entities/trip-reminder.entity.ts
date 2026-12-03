@@ -8,7 +8,7 @@ export class TripReminderEntity {
   @Column({ name: 'booking_reference', type: 'uuid' })
   bookingReference!: string;
 
-  // Unique per (ticket_id, lead_hours), not alone: a ticket has a 24h and a 2h.
+  // Kept as a legacy representative; the schedule is unique per leg and lead.
   @Column({ name: 'ticket_id', type: 'uuid' })
   ticketId!: string;
 
@@ -21,6 +21,12 @@ export class TripReminderEntity {
   @Column({ name: 'boarding_station_id', type: 'uuid' })
   boardingStationId!: string;
 
+  @Column({ name: 'destination_station_id', type: 'uuid' })
+  destinationStationId!: string;
+
+  @Column({ name: 'train_number', type: 'integer', nullable: true })
+  trainNumber!: number | null;
+
   @Column({ name: 'scheduled_departure_at', type: 'timestamptz' })
   scheduledDepartureAt!: Date;
 
@@ -32,6 +38,9 @@ export class TripReminderEntity {
 
   @Column({ name: 'remind_at', type: 'timestamptz' })
   remindAt!: Date;
+
+  @Column({ name: 'lease_until', type: 'timestamptz', nullable: true })
+  leaseUntil!: Date | null;
 
   @Column({ name: 'lead_hours', type: 'integer', default: 24 })
   leadHours!: 24 | 2;
@@ -63,7 +72,10 @@ export class TripReminderEntity {
   departureLocalTime!: string | null;
 
   @Column({ type: 'varchar', length: 16, default: 'scheduled' })
-  status!: 'scheduled' | 'sent' | 'cancelled';
+  status!: 'scheduled' | 'sent' | 'cancelled' | 'failed' | 'dropped';
+
+  @Column({ name: 'drop_reason', type: 'text', nullable: true })
+  dropReason!: string | null;
 
   @Column({ name: 'sent_at', type: 'timestamptz', nullable: true })
   sentAt!: Date | null;
@@ -71,4 +83,3 @@ export class TripReminderEntity {
   @UpdateDateColumn({ name: 'updated_at', type: 'timestamptz' })
   updatedAt!: Date;
 }
-

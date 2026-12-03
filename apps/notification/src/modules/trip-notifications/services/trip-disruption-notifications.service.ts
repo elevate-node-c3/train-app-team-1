@@ -60,6 +60,14 @@ export class TripDisruptionNotificationsService {
       return;
     }
 
+    await this.unitOfWork.withTransaction(async (ctx) => {
+      await this.repository.cancelRemindersForBooking(
+        ctx,
+        payload.bookingReference,
+        payload.tripId,
+      );
+    });
+
     const recipient = await this.recipients.recipientFor(payload.accountId);
     const copy = renderTripCancellationBookingCopy(payload, recipient.language);
 
@@ -108,12 +116,6 @@ export class TripDisruptionNotificationsService {
           bookingReference: payload.bookingReference,
         },
       });
-
-      await this.repository.cancelRemindersForBooking(
-        ctx,
-        payload.bookingReference,
-        payload.tripId,
-      );
 
       if (inserted) {
         await this.outbox.append(

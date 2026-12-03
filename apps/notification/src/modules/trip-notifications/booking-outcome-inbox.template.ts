@@ -111,17 +111,55 @@ export function renderRefundCompletedInboxCopy(
 export function renderTripReminderInboxCopy(
   input: {
     bookingReference: string;
+    trainNumber: number;
     originStation: { en: string; ar: string };
     destinationStation: { en: string; ar: string };
-    departureLocalDate: string;
-    departureLocalTime: string;
+    departureAt: Date;
+    passengers: Array<{
+      passengerName: string;
+      coachNumber: number;
+      seatNumber: string;
+    }>;
     leadHours: 24 | 2;
   },
   language: SupportedLanguage,
 ): InboxPushCopy {
-  const dateEn = formatTicketDate(input.departureLocalDate, 'en');
-  const dateAr = formatTicketDate(input.departureLocalDate, 'ar');
-  const time = input.departureLocalTime;
+  const dateEn = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(input.departureAt);
+  const dateAr = new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'Africa/Cairo',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  }).format(input.departureAt);
+  const timeEn = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(input.departureAt);
+  const timeAr = new Intl.DateTimeFormat('ar-EG', {
+    timeZone: 'Africa/Cairo',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(input.departureAt);
+  const passengersEn = input.passengers
+    .map(
+      (passenger) =>
+        `${passenger.passengerName} (Coach ${passenger.coachNumber}, Seat ${passenger.seatNumber})`,
+    )
+    .join(', ');
+  const passengersAr = input.passengers
+    .map(
+      (passenger) =>
+        `${passenger.passengerName} (العربة ${passenger.coachNumber}، المقعد ${passenger.seatNumber})`,
+    )
+    .join('، ');
 
   return pick(
     {
@@ -130,12 +168,12 @@ export function renderTripReminderInboxCopy(
           input.leadHours === 24
             ? 'Your trip is tomorrow'
             : 'Your trip departs in 2 hours',
-        body: `Your trip from ${input.originStation.en} to ${input.destinationStation.en} departs on ${dateEn} at ${time}. Booking ${input.bookingReference}.`,
+        body: `Train ${input.trainNumber} from ${input.originStation.en} to ${input.destinationStation.en} departs on ${dateEn} at ${timeEn}. Passengers: ${passengersEn}. Booking ${input.bookingReference}.`,
       },
       ar: {
         title:
           input.leadHours === 24 ? 'رحلتك غدًا' : 'رحلتك تنطلق بعد ساعتين',
-        body: `رحلتك من ${input.originStation.ar} إلى ${input.destinationStation.ar} تنطلق بتاريخ ${dateAr} في ${time}. الحجز ${input.bookingReference}.`,
+        body: `القطار ${input.trainNumber} من ${input.originStation.ar} إلى ${input.destinationStation.ar} ينطلق بتاريخ ${dateAr} في ${timeAr}. الركاب: ${passengersAr}. الحجز ${input.bookingReference}.`,
       },
     },
     language,

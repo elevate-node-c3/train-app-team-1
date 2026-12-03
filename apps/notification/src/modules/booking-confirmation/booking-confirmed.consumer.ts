@@ -85,6 +85,15 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
       });
     }
 
+    if (this.inbox) {
+      await this.inbox.seedRemindersForBooking(
+        payload.bookingReference,
+        payload.accountId,
+        payload.tickets,
+        payload.bookingCode,
+      );
+    }
+
     const content = renderBookingConfirmedEmail(payload, recipient.language);
 
     try {
@@ -106,15 +115,6 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
         error,
       );
       throw error;
-    }
-
-    if (this.inbox) {
-      await this.inbox.seedRemindersForBooking(
-        payload.bookingReference,
-        payload.accountId,
-        payload.tickets,
-        payload.bookingCode,
-      );
     }
 
     this.logger.log(

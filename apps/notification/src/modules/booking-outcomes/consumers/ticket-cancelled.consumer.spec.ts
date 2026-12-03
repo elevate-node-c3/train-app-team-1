@@ -48,16 +48,23 @@ describe('TicketCancelledConsumer', () => {
         .mockResolvedValue({ email: 'traveller@example.com', language: 'en' }),
     };
     const sender = { send: vi.fn().mockResolvedValue(undefined) };
+    const reminders = { cancelRemindersForTicket: vi.fn() };
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
       outcomesStub() as never,
+      reminders as never,
     );
 
     const result = await consumer.handle(event());
 
     expect(result).toEqual({ status: 'handled' });
     expect(recipients.recipientFor).toHaveBeenCalledWith('account-1');
+    expect(reminders.cancelRemindersForTicket).toHaveBeenCalledWith(
+      'booking-1',
+      'trip-1',
+      'ticket-1',
+    );
     expect(sender.send).toHaveBeenCalledTimes(1);
     const email = sender.send.mock.calls[0][0];
     expect(email.to).toBe('traveller@example.com');
@@ -76,10 +83,12 @@ describe('TicketCancelledConsumer', () => {
         .mockResolvedValue({ email: 'traveller@example.com', language: 'ar' }),
     };
     const sender = { send: vi.fn().mockResolvedValue(undefined) };
+    const reminders = { cancelRemindersForTicket: vi.fn() };
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
       outcomesStub() as never,
+      reminders as never,
     );
 
     await consumer.handle(event());
@@ -108,10 +117,12 @@ describe('TicketCancelledConsumer', () => {
         .mockResolvedValue({ email: 'traveller@example.com', language: 'en' }),
     };
     const sender = { send: vi.fn().mockResolvedValue(undefined) };
+    const reminders = { cancelRemindersForTicket: vi.fn() };
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
       outcomesStub() as never,
+      reminders as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('recipient pending');
@@ -134,10 +145,12 @@ describe('TicketCancelledConsumer', () => {
         .mockRejectedValueOnce(new Error('SMTP unavailable'))
         .mockResolvedValue(undefined),
     };
+    const reminders = { cancelRemindersForTicket: vi.fn() };
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
       outcomesStub() as never,
+      reminders as never,
     );
 
     await expect(consumer.handle(event())).rejects.toThrow('SMTP unavailable');
@@ -155,10 +168,12 @@ describe('TicketCancelledConsumer', () => {
       }),
     };
     const sender = { send: vi.fn() };
+    const reminders = { cancelRemindersForTicket: vi.fn() };
     const consumer = new TicketCancelledConsumer(
       recipients as never,
       sender as never,
       outcomesStub() as never,
+      reminders as never,
     );
 
     await expect(

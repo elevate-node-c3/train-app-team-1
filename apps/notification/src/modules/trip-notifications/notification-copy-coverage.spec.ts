@@ -155,10 +155,17 @@ function reminderCopy(
   return renderTripReminderInboxCopy(
     {
       bookingReference: 'K7MQ2X',
+      trainNumber: 916,
       originStation: STATIONS.boarding,
       destinationStation: STATIONS.alighting,
-      departureLocalDate: '2099-01-10',
-      departureLocalTime: '12:30',
+      departureAt: new Date('2099-01-10T10:30:00.000Z'),
+      passengers: [
+        {
+          passengerName: 'Omar Khaled',
+          coachNumber: 5,
+          seatNumber: '44',
+        },
+      ],
       leadHours,
     },
     language,
