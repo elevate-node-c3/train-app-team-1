@@ -5,7 +5,7 @@ import {
   MigrationModule,
   createTypeOrmAsyncOptions,
 } from '@app/common';
-import { MessagingModule } from '@app/messaging';
+import { DeadLetterAdminModule, MessagingModule } from '@app/messaging';
 import { ServiceInfoController } from './service-info.controller.js';
 import { BookingDraftModule } from './modules/draft/booking-draft.module.js';
 import { BookingFlowModule } from './modules/flow/booking-flow.module.js';
@@ -19,6 +19,7 @@ import { migrations } from './database/migrations/index.js';
     ),
     CommonModule,
     MessagingModule,
+    DeadLetterAdminModule.forService('booking'),
     MigrationModule,
     BookingDraftModule,
     BookingFlowModule,

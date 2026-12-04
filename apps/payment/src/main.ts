@@ -2,6 +2,8 @@ import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { setupApp, validateEnv } from '@app/common';
 import {
+  DEAD_LETTER_PACKAGE_NAME,
+  getDeadLetterProtoPath,
   getHealthProtoPath,
   getPaymentProtoPath,
   HEALTH_PACKAGE_NAME,
@@ -22,8 +24,17 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: [HEALTH_PACKAGE_NAME, PAYMENT_PACKAGE_NAME],
-      protoPath: [getHealthProtoPath(), getPaymentProtoPath()],
+      package: [
+        HEALTH_PACKAGE_NAME,
+        PAYMENT_PACKAGE_NAME,
+        DEAD_LETTER_PACKAGE_NAME,
+      ],
+      protoPath: [
+        getHealthProtoPath(),
+        getPaymentProtoPath(),
+        getDeadLetterProtoPath(),
+      ],
+      loader: { enums: String, arrays: true },
       url: `0.0.0.0:${grpcPort}`,
     },
   });

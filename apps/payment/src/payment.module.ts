@@ -5,7 +5,11 @@ import {
   createTypeOrmAsyncOptions,
   MigrationModule,
 } from '@app/common';
-import { MessagingModule, OutboxModule } from '@app/messaging';
+import {
+  DeadLetterAdminModule,
+  MessagingModule,
+  OutboxModule,
+} from '@app/messaging';
 import { ServiceInfoController } from './service-info.controller.js';
 import { migrations } from './database/migrations/index.js';
 import { ChargesModule } from './modules/charges/charges.module.js';
@@ -20,6 +24,7 @@ import { ChargesPersistenceModule } from './modules/charges/charges-persistence.
     CommonModule,
     MessagingModule,
     OutboxModule,
+    DeadLetterAdminModule.forService('payment'),
     MigrationModule,
     ChargesModule,
     CardsModule,

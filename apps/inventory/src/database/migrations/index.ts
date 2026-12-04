@@ -13,6 +13,7 @@ import { AddHoldStateSold1797100000001 } from './1797100000001-add-hold-state-so
 import { PersistHoldSettlementOutcome1797400000001 } from './1797400000001-persist-hold-settlement-outcome.js';
 import { AddInventorySeatOccupationReleasedState1797600000003 } from './1797600000003-add-inventory-seat-occupation-released-state.js';
 import { TripClosureAndDelay1798000000002 } from './1798000000002-trip-closure-and-delay.js';
+import { CreateInventoryDeadLetter1798100000001 } from './1798100000001-create-inventory-dead-letter.js';
 
 // Keep migration timestamps unique; TypeORM keys migrations by name.
 export const migrations: (new () => MigrationInterface)[] = [
@@ -29,6 +30,7 @@ export const migrations: (new () => MigrationInterface)[] = [
   PersistHoldSettlementOutcome1797400000001,
   AddInventorySeatOccupationReleasedState1797600000003,
   TripClosureAndDelay1798000000002,
+  CreateInventoryDeadLetter1798100000001,
 ];
 
 export const INVENTORY_MIGRATIONS = migrations;

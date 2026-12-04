@@ -1,5 +1,5 @@
 const SENSITIVE_KEY_REGEX =
-  /password|secret|token|pin|code|verification.?code|card.?number|cvv|national.?id|phone|service.?key|x-booking-.*-key|x-gateway-booking-key|full.?name|display.?name|passenger.?name/i;
+  /password|secret|token|pin|code|verification.?code|card.?number|cvv|national.?id|phone|service.?key|x-booking-.*-key|x-gateway-booking-key|full.?name|display.?name|passenger.?name|cardholder.?name|first.?name|last.?name/i;
 
 const EMAIL_REGEX =
   /\b([a-zA-Z0-9_.+-])[a-zA-Z0-9_.+-]*@([a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)\b/g;

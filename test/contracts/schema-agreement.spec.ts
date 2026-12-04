@@ -3,12 +3,18 @@ import { describe, expect, it } from 'vitest';
 import { ErrorCode, HTTP_STATUS_BY_ERROR_CODE } from '@app/contracts';
 import { MESSAGE } from '@app/common';
 import {
+  CLAIM_DEAD_LETTER_FOR_REPLAY_SQL,
   CLAIM_OUTBOX_SQL,
+  CLAIM_QUEUE_FOR_REPLAY_SQL,
+  INSERT_DEAD_LETTER_NO_EVENT_SQL,
   INSERT_OUTBOX_SQL,
   INSERT_OUTBOX_BATCH_SQL,
+  INSERT_OR_UPSERT_DEAD_LETTER_SQL,
+  LIST_DEAD_LETTERS_SQL,
   MARK_OUTBOX_PUBLISHED_SQL,
   MARK_OUTBOX_BATCH_PUBLISHED_SQL,
   RECORD_OUTBOX_FAILURE_SQL,
+  UPDATE_DEAD_LETTER_BY_ID_SQL,
 } from '@app/messaging';
 import {
   CLAIM_PROCESSED_EVENT_SQL,
@@ -39,11 +45,52 @@ const bookingProcessedEventDdl = readFileSync(
   'utf8',
 );
 
+const gatewayDeadLetterDdl = readFileSync(
+  'apps/gateway/src/database/migrations/1798100000001-create-gateway-outbox-and-dead-letter.ts',
+  'utf8',
+);
+const identityDeadLetterDdl = readFileSync(
+  'apps/identity/src/database/migrations/1798100000001-create-identity-dead-letter.ts',
+  'utf8',
+);
+const catalogDeadLetterDdl = readFileSync(
+  'apps/catalog/src/database/migrations/1798100000001-create-catalog-dead-letter.ts',
+  'utf8',
+);
+const inventoryDeadLetterDdl = readFileSync(
+  'apps/inventory/src/database/migrations/1798100000001-create-inventory-dead-letter.ts',
+  'utf8',
+);
+const bookingDeadLetterDdl = readFileSync(
+  'apps/booking/src/database/migrations/1798100000001-create-booking-dead-letter.ts',
+  'utf8',
+);
+const paymentDeadLetterDdl = readFileSync(
+  'apps/payment/src/database/migrations/1798100000001-create-payment-dead-letter.ts',
+  'utf8',
+);
+const notificationDeadLetterDdl = readFileSync(
+  'apps/notification/src/database/migrations/1798000000011-create-notification-dead-letter.ts',
+  'utf8',
+);
+
 /** Every relaying service owns `outbox_event`; each copy must match the shared SQL. */
 const outboxDdls: [string, string][] = [
   ['identity', identityDdl],
   ['catalog', catalogOutboxDdl],
   ['inventory', inventoryOutboxDdl],
+  ['gateway', gatewayDeadLetterDdl],
+];
+
+/** Every service owns a `dead_letter_message` ledger matching the shared SQL. */
+const deadLetterDdls: [string, string][] = [
+  ['gateway', gatewayDeadLetterDdl],
+  ['identity', identityDeadLetterDdl],
+  ['catalog', catalogDeadLetterDdl],
+  ['inventory', inventoryDeadLetterDdl],
+  ['booking', bookingDeadLetterDdl],
+  ['payment', paymentDeadLetterDdl],
+  ['notification', notificationDeadLetterDdl],
 ];
 
 const catalogProcessedEventDdl = readFileSync(
@@ -338,6 +385,48 @@ describe('Schema agreement', () => {
     expect(tableBody(notificationDdl, 'email_delivery')).toMatch(
       /outcome <> 'accepted'[\s\S]*?accepted_at IS NOT NULL AND latency_ms IS NOT NULL/,
     );
+  });
+
+  it.each(deadLetterDdls)(
+    'gives every dead_letter_message statement a column the %s migration creates',
+    (_service, ddl) => {
+      const columns = new Set(columnsOf(ddl, 'dead_letter_message'));
+      const referenced = new Set<string>();
+      for (const sql of [
+        INSERT_OR_UPSERT_DEAD_LETTER_SQL,
+        INSERT_DEAD_LETTER_NO_EVENT_SQL,
+        UPDATE_DEAD_LETTER_BY_ID_SQL,
+        LIST_DEAD_LETTERS_SQL,
+        CLAIM_DEAD_LETTER_FOR_REPLAY_SQL,
+        CLAIM_QUEUE_FOR_REPLAY_SQL,
+      ]) {
+        for (const column of referencedColumns(sql, 'dead_letter_message')) {
+          referenced.add(column);
+        }
+      }
+
+      expect(referenced.size).toBeGreaterThanOrEqual(17);
+      expect([...referenced].filter((column) => !columns.has(column))).toEqual(
+        [],
+      );
+    },
+  );
+
+  it.each(deadLetterDdls)(
+    'deduplicates %s dead letters by (queue_name, event_id)',
+    (_service, ddl) => {
+      expect(ddl).toMatch(
+        /CREATE UNIQUE INDEX uq_dead_letter_queue_event[\s\S]*?ON dead_letter_message \(queue_name, event_id\)[\s\S]*?WHERE event_id IS NOT NULL/,
+      );
+    },
+  );
+
+  it('gives all seven services the same dead_letter_message columns', () => {
+    const [, firstDdl] = deadLetterDdls[0];
+    const baseline = columnsOf(firstDdl, 'dead_letter_message').sort();
+    for (const [, ddl] of deadLetterDdls.slice(1)) {
+      expect(columnsOf(ddl, 'dead_letter_message').sort()).toEqual(baseline);
+    }
   });
 });
 

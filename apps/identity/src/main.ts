@@ -3,8 +3,10 @@ import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { setupApp, validateEnv } from '@app/common';
 import { identityEnvSchema } from './config/env.schema.js';
 import {
+  DEAD_LETTER_PACKAGE_NAME,
   IDENTITY_PACKAGE_NAME,
   HEALTH_PACKAGE_NAME,
+  getDeadLetterProtoPath,
   getIdentityProtoPath,
   getHealthProtoPath,
 } from '@app/contracts';
@@ -20,8 +22,16 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: [HEALTH_PACKAGE_NAME, IDENTITY_PACKAGE_NAME],
-      protoPath: [getHealthProtoPath(), getIdentityProtoPath()],
+      package: [
+        HEALTH_PACKAGE_NAME,
+        IDENTITY_PACKAGE_NAME,
+        DEAD_LETTER_PACKAGE_NAME,
+      ],
+      protoPath: [
+        getHealthProtoPath(),
+        getIdentityProtoPath(),
+        getDeadLetterProtoPath(),
+      ],
       url: `0.0.0.0:${grpcPort}`,
     },
   });

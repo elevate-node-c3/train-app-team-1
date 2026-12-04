@@ -1,9 +1,14 @@
 export const CORRELATION_ID_HEADER = 'x-correlation-id';
 export const ATTEMPT_HEADER = 'x-attempt';
 export const DEATH_REASON_HEADER = 'x-death-reason';
+export const DLQ_REPLAY_HEADER = 'x-dlq-replay';
+export const DLQ_ID_HEADER = 'x-dlq-id';
 
 export type DeathReason =
-  'invalid-payload' | 'unsupported-version' | 'retries-exhausted';
+  | 'invalid-payload'
+  | 'unsupported-version'
+  | 'retries-exhausted'
+  | 'replay-failed';
 
 /** Add the required correlation ID to message headers. */
 export function injectCorrelationId(

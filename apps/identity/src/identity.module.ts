@@ -5,7 +5,11 @@ import {
   MigrationModule,
   createTypeOrmAsyncOptions,
 } from '@app/common';
-import { MessagingModule, OutboxModule } from '@app/messaging';
+import {
+  DeadLetterAdminModule,
+  MessagingModule,
+  OutboxModule,
+} from '@app/messaging';
 import { migrations } from './database/migrations/index.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { ServiceInfoController } from './service-info.controller.js';
@@ -22,6 +26,7 @@ import { ServiceInfoController } from './service-info.controller.js';
     CommonModule,
     MessagingModule,
     OutboxModule,
+    DeadLetterAdminModule.forService('identity'),
     MigrationModule,
     AuthModule,
   ],

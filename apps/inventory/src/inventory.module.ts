@@ -6,7 +6,11 @@ import {
   MigrationModule,
   createTypeOrmAsyncOptions,
 } from '@app/common';
-import { MessagingModule, OutboxModule } from '@app/messaging';
+import {
+  DeadLetterAdminModule,
+  MessagingModule,
+  OutboxModule,
+} from '@app/messaging';
 import { migrations } from './database/migrations/index.js';
 import { ServiceInfoController } from './service-info.controller.js';
 import { TripLifecycleModule } from './modules/trip-lifecycle/trip-lifecycle.module.js';
@@ -25,6 +29,7 @@ import { SeatHoldModule } from './modules/seat-hold/seat-hold.module.js';
     SeatUsageModule,
     SeatHoldModule,
     OutboxModule,
+    DeadLetterAdminModule.forService('inventory'),
   ],
   controllers: [ServiceInfoController],
 })
