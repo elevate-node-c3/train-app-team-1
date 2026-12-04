@@ -1,0 +1,61 @@
+syntax = "proto3";
+
+package train.deadletter.v1;
+
+service DeadLetterService {
+  rpc ListDeadLetters (ListDeadLettersRequest) returns (ListDeadLettersResponse);
+  rpc ReplayDeadLetter (ReplayDeadLetterRequest) returns (ReplayDeadLetterResponse);
+  rpc ReplayDeadLetterQueue (ReplayDeadLetterQueueRequest) returns (ReplayDeadLetterQueueResponse);
+}
+
+message ListDeadLettersRequest {
+  optional string queueName = 1;
+  optional string status = 2;
+  int32 limit = 3;
+}
+
+message DeadLetterEntry {
+  string id = 1;
+  string service = 2;
+  string queueName = 3;
+  string eventId = 4;
+  string eventType = 5;
+  string correlationId = 6;
+  string failureReason = 7;
+  string deathReason = 8;
+  int32 attempts = 9;
+  string firstFailedAt = 10;
+  string lastFailedAt = 11;
+  string status = 12;
+  string replayedAt = 13;
+  string replayedBy = 14;
+  string maskedPayloadJson = 15;
+}
+
+message ListDeadLettersResponse {
+  repeated DeadLetterEntry items = 1;
+}
+
+message ReplayDeadLetterRequest {
+  string id = 1;
+  string actorAccountId = 2;
+}
+
+message ReplayDeadLetterResponse {
+  string id = 1;
+  string service = 2;
+  string queueName = 3;
+  string status = 4;
+}
+
+message ReplayDeadLetterQueueRequest {
+  string queueName = 1;
+  string actorAccountId = 2;
+}
+
+message ReplayDeadLetterQueueResponse {
+  string service = 1;
+  string queueName = 2;
+  int32 replayedCount = 3;
+  repeated string deadLetterIds = 4;
+}

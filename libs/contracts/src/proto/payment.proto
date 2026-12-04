@@ -16,6 +16,11 @@ service PaymentService {
   // Operator failed-refund management (TA-110).
   rpc ListFailedRefunds (ListFailedRefundsRequest) returns (ListFailedRefundsResponse);
   rpc RetryRefund (RetryRefundRequest) returns (RetryRefundResponse);
+
+  // Reconciliation & refund status lookup (PLAT-4).
+  rpc RunReconciliation (RunReconciliationRequest) returns (RunReconciliationResponse);
+  rpc GetReconciliationReport (GetReconciliationReportRequest) returns (GetReconciliationReportResponse);
+  rpc GetRefundStatus (GetRefundStatusRequest) returns (GetRefundStatusResponse);
   // Saved Cards
   rpc CreateSetupIntent (CreateSetupIntentRequest) returns (CreateSetupIntentResponse);
   rpc ConfirmSetup (ConfirmSetupRequest) returns (SavedCardResponse);
@@ -144,4 +149,101 @@ message DeleteSavedCardRequest {
 
 message DeleteSavedCardResponse {
   bool success = 1;
+}
+
+message RunReconciliationRequest {
+  optional string window = 1; // 'recent' | 'daily'
+  optional string actorAccountId = 2;
+}
+
+message ReconciliationRunSummary {
+  string id = 1;
+  string windowType = 2;
+  string windowFrom = 3;
+  string windowTo = 4;
+  string graceCutoff = 5;
+  string status = 6;
+  string actorType = 7;
+  string actorAccountId = 8;
+  string correlationId = 9;
+  int32 stripeIntentsScanned = 10;
+  int32 stripeRefundsScanned = 11;
+  int32 findingsCount = 12;
+  int32 repairsCount = 13;
+  string failureReason = 14;
+  string startedAt = 15;
+  string finishedAt = 16;
+}
+
+message RunReconciliationResponse {
+  ReconciliationRunSummary run = 1;
+}
+
+message GetReconciliationReportRequest {
+  optional string fromIso = 1;
+  optional string toIso = 2;
+  optional string category = 3;
+  optional string action = 4;
+  optional string actorType = 5;
+  int32 limit = 6;
+}
+
+message ReconciliationAuditItem {
+  string id = 1;
+  string runId = 2;
+  string discrepancyKey = 3;
+  string category = 4;
+  string action = 5;
+  string bookingReference = 6;
+  string paymentReference = 7;
+  string refundId = 8;
+  string stripeObjectId = 9;
+  string reason = 10;
+  string beforeStateJson = 11;
+  string afterStateJson = 12;
+  string actorType = 13;
+  string actorAccountId = 14;
+  string correlationId = 15;
+  string occurredAt = 16;
+}
+
+message ReconciliationFindingItem {
+  string id = 1;
+  string discrepancyKey = 2;
+  string category = 3;
+  string status = 4;
+  string bookingReference = 5;
+  string paymentReference = 6;
+  string refundId = 7;
+  string stripeObjectId = 8;
+  string reason = 9;
+  string beforeStateJson = 10;
+  string afterStateJson = 11;
+  string actorType = 12;
+  string actorAccountId = 13;
+  string firstDetectedAt = 14;
+  string lastDetectedAt = 15;
+  string repairedAt = 16;
+}
+
+message GetReconciliationReportResponse {
+  repeated ReconciliationRunSummary runs = 1;
+  repeated ReconciliationAuditItem entries = 2;
+  repeated ReconciliationFindingItem findings = 3;
+}
+
+message GetRefundStatusRequest {
+  optional string refundId = 1;
+  optional string requestKey = 2;
+  optional string ticketId = 3;
+}
+
+message GetRefundStatusResponse {
+  bool found = 1;
+  string refundId = 2;
+  string status = 3;
+  int32 amountPiastres = 4;
+  string refundedAtCairoDate = 5;
+  string failureCode = 6;
+  int32 attemptNumber = 7;
 }

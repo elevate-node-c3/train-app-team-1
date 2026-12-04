@@ -138,6 +138,103 @@ export interface DeleteSavedCardResponse {
   success: boolean;
 }
 
+export interface RunReconciliationRequest {
+  window?: string;
+  actorAccountId?: string;
+}
+
+export interface ReconciliationRunSummary {
+  id: string;
+  windowType: string;
+  windowFrom: string;
+  windowTo: string;
+  graceCutoff: string;
+  status: string;
+  actorType: string;
+  actorAccountId: string;
+  correlationId: string;
+  stripeIntentsScanned: number;
+  stripeRefundsScanned: number;
+  findingsCount: number;
+  repairsCount: number;
+  failureReason: string;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export interface RunReconciliationResponse {
+  run: ReconciliationRunSummary;
+}
+
+export interface GetReconciliationReportRequest {
+  fromIso?: string;
+  toIso?: string;
+  category?: string;
+  action?: string;
+  actorType?: string;
+  limit?: number;
+}
+
+export interface ReconciliationAuditItem {
+  id: string;
+  runId: string;
+  discrepancyKey: string;
+  category: string;
+  action: string;
+  bookingReference: string;
+  paymentReference: string;
+  refundId: string;
+  stripeObjectId: string;
+  reason: string;
+  beforeStateJson: string;
+  afterStateJson: string;
+  actorType: string;
+  actorAccountId: string;
+  correlationId: string;
+  occurredAt: string;
+}
+
+export interface ReconciliationFindingItem {
+  id: string;
+  discrepancyKey: string;
+  category: string;
+  status: string;
+  bookingReference: string;
+  paymentReference: string;
+  refundId: string;
+  stripeObjectId: string;
+  reason: string;
+  beforeStateJson: string;
+  afterStateJson: string;
+  actorType: string;
+  actorAccountId: string;
+  firstDetectedAt: string;
+  lastDetectedAt: string;
+  repairedAt: string;
+}
+
+export interface GetReconciliationReportResponse {
+  runs: ReconciliationRunSummary[];
+  entries: ReconciliationAuditItem[];
+  findings: ReconciliationFindingItem[];
+}
+
+export interface GetRefundStatusRequest {
+  refundId?: string;
+  requestKey?: string;
+  ticketId?: string;
+}
+
+export interface GetRefundStatusResponse {
+  found: boolean;
+  refundId: string;
+  status: string;
+  amountPiastres: number;
+  refundedAtCairoDate: string;
+  failureCode: string;
+  attemptNumber: number;
+}
+
 export interface PaymentGrpcService {
   startCharge(
     request: StartChargeRequest,
@@ -184,4 +281,19 @@ export interface PaymentGrpcService {
     metadata?: Metadata,
     options?: Record<string, unknown>,
   ): Observable<DeleteSavedCardResponse>;
+  runReconciliation(
+    request: RunReconciliationRequest,
+    metadata?: Metadata,
+    options?: Record<string, unknown>,
+  ): Observable<RunReconciliationResponse>;
+  getReconciliationReport(
+    request: GetReconciliationReportRequest,
+    metadata?: Metadata,
+    options?: Record<string, unknown>,
+  ): Observable<GetReconciliationReportResponse>;
+  getRefundStatus(
+    request: GetRefundStatusRequest,
+    metadata?: Metadata,
+    options?: Record<string, unknown>,
+  ): Observable<GetRefundStatusResponse>;
 }
