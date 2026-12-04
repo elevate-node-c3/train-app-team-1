@@ -373,11 +373,14 @@ export class BookingSagaSweeperService {
           continue;
         }
 
-        const updated = await this.disruptionService.driveCancellationRun(
+        await this.disruptionService.driveCancellationRun(
           run.cancellation_id,
           correlationId,
         );
-        const stateAfter = updated?.status ?? run.status;
+        const afterProgress = await this.disruptionRepo.findProgress?.({
+          cancellationId: run.cancellation_id,
+        });
+        const stateAfter = afterProgress?.status ?? run.status;
         const reason = `Resumed overdue OPS-2 trip cancellation run (${run.status})`;
         await this.recordAuditAndEvent({
           sweepRunId,

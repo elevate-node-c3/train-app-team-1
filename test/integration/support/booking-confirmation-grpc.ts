@@ -20,6 +20,7 @@ import {
   INVENTORY_PACKAGE_NAME,
   INVENTORY_SERVICE_NAME,
   PAYMENT_PACKAGE_NAME,
+  type RefundChargeRequest,
   type SettlementSnapshot,
 } from '@app/contracts';
 import type { InventoryFlowClient } from '../../../apps/booking/src/modules/flow/flow-clients.types.js';
@@ -33,6 +34,8 @@ import {
 } from '../../../apps/inventory/src/modules/seat-hold/hold-access.guard.js';
 import { PaymentGrpcController } from '../../../apps/payment/src/modules/charges/payment.grpc.controller.js';
 import { PaymentDoubleService } from '../../../apps/payment/src/modules/charges/services/payment-double.service.js';
+import { RefundService } from '../../../apps/payment/src/modules/charges/services/refund.service.js';
+import { RefundOperationsService } from '../../../apps/payment/src/modules/charges/operations/refund-operations.service.js';
 import {
   inventoryHoldServiceFor,
   inventorySettlementFor,
@@ -92,9 +95,10 @@ export async function confirmationGrpcFixture(
     [HoldCoreService, HoldSettlementService, ClsService],
     SeatHoldGrpcController,
   );
+  const paymentDouble = paymentServiceFor(paymentSource);
   Reflect.defineMetadata(
     'design:paramtypes',
-    [PaymentDoubleService],
+    [PaymentDoubleService, RefundService, RefundOperationsService],
     PaymentGrpcController,
   );
   Reflect.defineMetadata(
@@ -139,7 +143,18 @@ export async function confirmationGrpcFixture(
     providers: [
       {
         provide: PaymentDoubleService,
-        useValue: paymentServiceFor(paymentSource),
+        useValue: paymentDouble,
+      },
+      {
+        provide: RefundService,
+        useValue: {
+          refundCharge: (request: RefundChargeRequest) =>
+            paymentDouble.refund(request),
+        },
+      },
+      {
+        provide: RefundOperationsService,
+        useValue: {},
       },
     ],
   }).compile();

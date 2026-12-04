@@ -210,6 +210,10 @@ describe('TA-70 Booking durable orchestration (real PostgreSQL)', () => {
       'BookingSagaRecovery1797400000001',
       'TicketSnapshot1797500000001',
       'TicketCancellation1797600000001',
+      'BookingRefundOutcome1797900000001',
+      'BookingTripDisruption1798000000003',
+      'CreateBookingDeadLetter1798100000001',
+      'BookingSagaSweeperAndParking1798100000002',
     ]);
     await expect(
       service.createDraft({ ...draftInput(), bookingKey: legacyId }),

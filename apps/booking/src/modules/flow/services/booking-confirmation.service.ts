@@ -265,7 +265,7 @@ export class BookingConfirmationService {
       return;
     }
 
-    if (result.status === 'REFUNDED') {
+    if (result.status === 'REFUNDED' || result.status === 'ALREADY_REFUNDED') {
       if (result.amountPiastres !== draft.totalPiastres) {
         throw new BookingFlowFault('Payment did not accept the full locked refund');
       }

@@ -29,6 +29,8 @@ export default defineConfig({
       // These need payment's own database URL, which only the holds tier sets.
       'test/integration/payment-charge-webhook.int-spec.ts',
       'test/integration/payment-intent.service.int-spec.ts',
+      'test/integration/reconciliation-and-sweeper.int-spec.ts',
+      'test/integration/dead-letters-replay.int-spec.ts',
     ],
     // Shared database cleanup requires sequential test files.
     fileParallelism: false,

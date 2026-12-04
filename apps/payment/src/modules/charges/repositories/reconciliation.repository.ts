@@ -179,64 +179,65 @@ export class ReconciliationRepository {
         (input.action === 'found' && existing !== null));
 
     const now = new Date();
+    const discrepancyRepo = em.getRepository(ReconciliationDiscrepancyEntity);
     if (!existing) {
-      await em.getRepository(ReconciliationDiscrepancyEntity).insert({
-        id: randomUUID(),
-        discrepancyKey: input.discrepancyKey,
-        category: input.category,
-        status: targetStatus,
-        bookingReference: nullableUuid(input.bookingReference),
-        paymentReference: nullableUuid(input.paymentReference),
-        refundId: nullableUuid(input.refundId),
-        stripeObjectId: input.stripeObjectId,
-        reason: input.reason,
-        beforeState: input.beforeState,
-        afterState: input.afterState,
-        actorType: input.actorType,
-        actorAccountId: input.actorAccountId,
-        firstDetectedAt: now,
-        lastDetectedAt: now,
-        repairedAt: input.action === 'repaired' ? now : null,
-      });
+      await discrepancyRepo.save(
+        discrepancyRepo.create({
+          id: randomUUID(),
+          discrepancyKey: input.discrepancyKey,
+          category: input.category,
+          status: targetStatus,
+          bookingReference: nullableUuid(input.bookingReference),
+          paymentReference: nullableUuid(input.paymentReference),
+          refundId: nullableUuid(input.refundId),
+          stripeObjectId: input.stripeObjectId,
+          reason: input.reason,
+          beforeState: input.beforeState,
+          afterState: input.afterState,
+          actorType: input.actorType,
+          actorAccountId: input.actorAccountId,
+          firstDetectedAt: now,
+          lastDetectedAt: now,
+          repairedAt: input.action === 'repaired' ? now : null,
+        }),
+      );
     } else {
       const nextStatus =
         existing.status === 'repaired' && targetStatus !== 'repaired'
           ? 'repaired'
           : targetStatus;
-      await em.getRepository(ReconciliationDiscrepancyEntity).update(
-        { id: existing.id },
-        {
-          status: nextStatus,
-          reason: input.reason,
-          afterState:
-            input.afterState ?? (existing.afterState as Record<string, unknown> | null),
-          lastDetectedAt: now,
-          ...(input.action === 'repaired' && !existing.repairedAt
-            ? { repairedAt: now }
-            : {}),
-        },
-      );
+      existing.status = nextStatus;
+      existing.reason = input.reason;
+      existing.afterState = input.afterState ?? existing.afterState;
+      existing.lastDetectedAt = now;
+      if (input.action === 'repaired' && !existing.repairedAt) {
+        existing.repairedAt = now;
+      }
+      await discrepancyRepo.save(existing);
     }
 
     if (!alreadyRecordedForAction) {
-      await em.getRepository(ReconciliationAuditEntity).insert({
-        id: randomUUID(),
-        runId: input.runId,
-        discrepancyKey: input.discrepancyKey,
-        category: input.category,
-        action: input.action,
-        bookingReference: nullableUuid(input.bookingReference),
-        paymentReference: nullableUuid(input.paymentReference),
-        refundId: nullableUuid(input.refundId),
-        stripeObjectId: input.stripeObjectId,
-        reason: input.reason,
-        beforeState: input.beforeState,
-        afterState: input.afterState,
-        actorType: input.actorType,
-        actorAccountId: input.actorAccountId,
-        correlationId: input.correlationId,
-        occurredAt: now,
-      });
+      const auditRepo = em.getRepository(ReconciliationAuditEntity);
+      await auditRepo.save(
+        auditRepo.create({
+          id: randomUUID(),
+          runId: input.runId,
+          discrepancyKey: input.discrepancyKey,
+          category: input.category,
+          action: input.action,
+          bookingReference: nullableUuid(input.bookingReference),
+          paymentReference: nullableUuid(input.paymentReference),
+          refundId: nullableUuid(input.refundId),
+          stripeObjectId: input.stripeObjectId,
+          reason: input.reason,
+          beforeState: input.beforeState,
+          afterState: input.afterState,
+          actorType: input.actorType,
+          actorAccountId: input.actorAccountId,
+          correlationId: input.correlationId,
+          occurredAt: now,
+        }),
+      );
     }
 
     return { isNewAction: !alreadyRecordedForAction };

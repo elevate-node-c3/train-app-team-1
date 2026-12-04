@@ -51,7 +51,7 @@ export class BookingReconciliationService {
       );
     }
 
-    const flowStateBefore = draft.flowState;
+    const flowStateBefore = draft.flowState ?? '';
 
     if (draft.flowState === 'confirmed') {
       const tickets = await this.repository.findTickets(draft.id);
@@ -162,7 +162,7 @@ export class BookingReconciliationService {
     return {
       outcome: 'IN_PROGRESS',
       flowStateBefore,
-      flowStateAfter: draft.flowState,
+      flowStateAfter: draft.flowState ?? '',
       ticketCount: 0,
       refundId: draft.refundReference ?? '',
     };

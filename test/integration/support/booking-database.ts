@@ -2,6 +2,7 @@ import { DataSource } from 'typeorm';
 
 import { migrations } from '../../../apps/booking/src/database/migrations/index.js';
 import { BookingDraftEntity } from '../../../apps/booking/src/modules/draft/entities/booking-draft.entity.js';
+import { SagaSweepAuditEntity } from '../../../apps/booking/src/modules/flow/entities/saga-sweep-audit.entity.js';
 import { TicketEntity } from '../../../apps/booking/src/modules/flow/entities/ticket.entity.js';
 import { assertReachable } from './catalog-database.js';
 
@@ -17,6 +18,8 @@ export const BOOKING_DATABASE_URL =
 
 /** Every booking table, children before parents, for truncation. */
 export const BOOKING_TABLES = [
+  'saga_sweep_audit',
+  'dead_letter_message',
   'trip_cancellation_notified_booking',
   'trip_cancellation_run',
   'cancelled_trip',
@@ -49,7 +52,7 @@ export async function bookingDataSource(): Promise<DataSource> {
     url: BOOKING_DATABASE_URL,
     synchronize: false,
     migrations,
-    entities: [BookingDraftEntity, TicketEntity],
+    entities: [BookingDraftEntity, TicketEntity, SagaSweepAuditEntity],
     extra: { connectionTimeoutMillis: 5000 },
   });
 

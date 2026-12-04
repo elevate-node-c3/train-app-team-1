@@ -2,6 +2,9 @@ import { DataSource } from 'typeorm';
 
 import { migrations } from '../../../apps/payment/src/database/migrations/index.js';
 import { PaymentChargeEntity } from '../../../apps/payment/src/modules/charges/entities/payment-charge.entity.js';
+import { ReconciliationAuditEntity } from '../../../apps/payment/src/modules/charges/entities/reconciliation-audit.entity.js';
+import { ReconciliationDiscrepancyEntity } from '../../../apps/payment/src/modules/charges/entities/reconciliation-discrepancy.entity.js';
+import { ReconciliationRunEntity } from '../../../apps/payment/src/modules/charges/entities/reconciliation-run.entity.js';
 import { RefundEntity } from '../../../apps/payment/src/modules/charges/entities/refund.entity.js';
 import { RefundAttemptEntity } from '../../../apps/payment/src/modules/charges/entities/refund-attempt.entity.js';
 import { RefundRetryAuditEntity } from '../../../apps/payment/src/modules/charges/entities/refund-retry-audit.entity.js';
@@ -22,6 +25,10 @@ export const PAYMENT_DATABASE_URL =
 
 /** Every payment table, children before parents, for truncation. */
 export const PAYMENT_TABLES = [
+  'reconciliation_audit',
+  'reconciliation_discrepancy',
+  'reconciliation_run',
+  'dead_letter_message',
   'refund_retry_audit',
   'refund_attempt',
   'refund',
@@ -61,6 +68,9 @@ export async function paymentDataSource(): Promise<DataSource> {
       RefundEntity,
       RefundAttemptEntity,
       RefundRetryAuditEntity,
+      ReconciliationRunEntity,
+      ReconciliationDiscrepancyEntity,
+      ReconciliationAuditEntity,
     ],
     extra: { connectionTimeoutMillis: 5000 },
   });

@@ -2,6 +2,8 @@ import { Injectable } from '@nestjs/common';
 import { v4 as uuid } from 'uuid';
 import {
   ErrorCode,
+  type GetRefundStatusRequest,
+  type GetRefundStatusResponse,
   type RefundChargeRequest,
   type RefundChargeResponse,
   type RefundSource,
@@ -391,5 +393,35 @@ export class RefundService {
         refundedAtCairoDate: '',
       };
     });
+  }
+
+  /** Reads consolidated refund status and latest attempt number for sagas. */
+  async getRefundStatus(
+    request: GetRefundStatusRequest,
+  ): Promise<GetRefundStatusResponse> {
+    const refund = await this.refunds.findStatusByLookup(request);
+    if (!refund) {
+      return {
+        found: false,
+        refundId: '',
+        status: '',
+        amountPiastres: 0,
+        refundedAtCairoDate: '',
+        failureCode: '',
+        attemptNumber: 0,
+      };
+    }
+    const attempt = refund.currentAttemptId
+      ? await this.attempts.findById(refund.currentAttemptId)
+      : null;
+    return {
+      found: true,
+      refundId: refund.id,
+      status: refund.status,
+      amountPiastres: refund.amountPiastres,
+      refundedAtCairoDate: refund.refundedAtCairoDate ?? '',
+      failureCode: refund.failureCode ?? '',
+      attemptNumber: attempt?.attemptNumber ?? 1,
+    };
   }
 }

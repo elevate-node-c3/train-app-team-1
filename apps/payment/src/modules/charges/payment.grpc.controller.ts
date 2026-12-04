@@ -32,8 +32,6 @@ import { PaymentDoubleService } from './services/payment-double.service.js';
 import { RefundService } from './services/refund.service.js';
 import { RefundOperationsService } from './operations/refund-operations.service.js';
 import { StripeReconciliationService } from './services/stripe-reconciliation.service.js';
-import { RefundAttemptRepository } from './repositories/refund-attempt.repository.js';
-import { RefundRepository } from './repositories/refund.repository.js';
 
 @Controller()
 @UseInterceptors(GrpcCorrelationInterceptor)
@@ -44,8 +42,6 @@ export class PaymentGrpcController {
     private readonly refundService: RefundService,
     private readonly refundOps: RefundOperationsService,
     @Optional() private readonly reconciliation?: StripeReconciliationService,
-    @Optional() private readonly refundsRepo?: RefundRepository,
-    @Optional() private readonly attemptsRepo?: RefundAttemptRepository,
     @Optional() private readonly cls?: ClsService,
   ) {}
 
@@ -149,30 +145,7 @@ export class PaymentGrpcController {
     request: GetRefundStatusRequest,
   ): Promise<GetRefundStatusResponse> {
     try {
-      const refund = await this.refundsRepo?.findStatusByLookup(request);
-      if (!refund) {
-        return {
-          found: false,
-          refundId: '',
-          status: '',
-          amountPiastres: 0,
-          refundedAtCairoDate: '',
-          failureCode: '',
-          attemptNumber: 0,
-        };
-      }
-      const attempt = refund.currentAttemptId
-        ? await this.attemptsRepo?.findById(refund.currentAttemptId)
-        : null;
-      return {
-        found: true,
-        refundId: refund.id,
-        status: refund.status,
-        amountPiastres: refund.amountPiastres,
-        refundedAtCairoDate: refund.refundedAtCairoDate ?? '',
-        failureCode: refund.failureCode ?? '',
-        attemptNumber: attempt?.attemptNumber ?? 1,
-      };
+      return await this.refundService.getRefundStatus(request);
     } catch (error: unknown) {
       throw toRpcException(error);
     }
