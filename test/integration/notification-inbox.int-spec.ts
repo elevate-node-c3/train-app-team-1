@@ -78,7 +78,7 @@ describe('notification inbox (real Postgres)', () => {
 
   beforeEach(async () => {
     await ds.query(
-      'TRUNCATE TABLE notification_inbox, push_delivery, trip_reminder, device_push_token, notification_delivery_failure',
+      'TRUNCATE TABLE trip_reminder_ticket, notification_inbox, push_delivery, trip_reminder, device_push_token, notification_delivery_failure',
     );
   });
 
@@ -192,47 +192,70 @@ describe('notification inbox (real Postgres)', () => {
     }
   });
 
-  it('gives a ticket one reminder row per lead and rejects a duplicate lead', async () => {
+  it('gives a booking leg one reminder row per lead and rejects a duplicate lead', async () => {
     const ticketId = randomUUID();
+    const bookingReference = randomUUID();
+    const tripId = randomUUID();
+    const boardingStationId = randomUUID();
+    const destinationStationId = randomUUID();
     const insert = (leadHours: number) =>
       ds.query(
         `INSERT INTO trip_reminder (
            id, booking_reference, ticket_id, trip_id, account_id,
-           boarding_station_id, scheduled_departure_at, effective_departure_at,
+           boarding_station_id, destination_station_id,
+           scheduled_departure_at, effective_departure_at,
            boarding_delay_minutes, remind_at, status, lead_hours
          )
-         VALUES ($1, $2, $3, $4, $5, $6, now(), now(), 0, now(), 'scheduled', $7)`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, now(), now(), 0, now(), 'scheduled', $8)`,
         [
           randomUUID(),
-          randomUUID(),
+          bookingReference,
           ticketId,
-          randomUUID(),
+          tripId,
           ACCOUNT,
-          randomUUID(),
+          boardingStationId,
+          destinationStationId,
           leadHours,
         ],
       );
 
     await expect(insert(24)).resolves.toBeDefined();
     await expect(insert(2)).resolves.toBeDefined();
-    // The same lead twice is the duplicate the unique guards against.
+    // The same booking leg and lead is the duplicate the unique guard rejects.
     await expect(insert(24)).rejects.toThrow(
-      /uq_trip_reminder_ticket_lead/,
+      /uq_trip_reminder_leg_lead/,
     );
     // 48 is not a lead TA-113 sends.
     await expect(insert(48)).rejects.toThrow(/chk_trip_reminder_lead_hours/);
   });
 
   it('claims a due reminder once and counts the attempt', async () => {
+    const reminderId = randomUUID();
     const ticketId = randomUUID();
     await ds.query(
       `INSERT INTO trip_reminder (
          id, booking_reference, ticket_id, trip_id, account_id,
-         boarding_station_id, scheduled_departure_at, effective_departure_at,
+         boarding_station_id, destination_station_id,
+         scheduled_departure_at, effective_departure_at,
          boarding_delay_minutes, remind_at, status, lead_hours
        )
-       VALUES ($1, $2, $3, $4, $5, $6, now(), now(), 0, now() - interval '1 minute', 'scheduled', 24)`,
-      [randomUUID(), randomUUID(), ticketId, randomUUID(), ACCOUNT, randomUUID()],
+       VALUES ($1, $2, $3, $4, $5, $6, $7,
+               now() + interval '1 day', now() + interval '1 day',
+               0, now() - interval '1 minute', 'scheduled', 24)`,
+      [
+        reminderId,
+        randomUUID(),
+        ticketId,
+        randomUUID(),
+        ACCOUNT,
+        randomUUID(),
+        randomUUID(),
+      ],
+    );
+    await ds.query(
+      `INSERT INTO trip_reminder_ticket (reminder_id, ticket_id, passenger_name, coach_number, seat_number)
+       VALUES ($1, $2, 'Mina', 5, '44')`,
+      [reminderId, ticketId],
     );
 
     const first = await repository.claimDueReminders(new Date(), 10);

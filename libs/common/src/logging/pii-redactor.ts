@@ -32,6 +32,18 @@ export function redactPii<T>(
       .replace(
         /(?:seti|pi)_[a-zA-Z0-9]+_secret_[a-zA-Z0-9]+/g,
         '[REDACTED]',
+      )
+      .replace(
+        /sk_(?:test|live)_[a-zA-Z0-9]+/g,
+        '[REDACTED]',
+      )
+      .replace(
+        /whsec_[a-zA-Z0-9]+/g,
+        '[REDACTED]',
+      )
+      .replace(
+        /seti_[a-zA-Z0-9]+_secret_[a-zA-Z0-9]+/g,
+        '[REDACTED]',
       ) as unknown as T;
   }
 

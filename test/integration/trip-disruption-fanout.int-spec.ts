@@ -192,7 +192,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     await truncateBooking(bookingDs);
     await truncatePayment(paymentDs);
     await notificationDs.query(
-      'TRUNCATE TABLE trip_reminder, push_delivery, notification_inbox, device_push_token, notification_delivery_failure, traveller_profile, outbox_event, processed_event',
+      'TRUNCATE TABLE trip_reminder_ticket, trip_reminder, push_delivery, notification_inbox, device_push_token, notification_delivery_failure, traveller_profile, outbox_event, processed_event',
     );
   });
 
@@ -943,8 +943,8 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
       ],
     );
     await notificationDs.query(
-      `INSERT INTO trip_reminder (id, booking_reference, ticket_id, trip_id, account_id, boarding_station_id, scheduled_departure_at, effective_departure_at, remind_at, status)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8, 'scheduled')`,
+      `INSERT INTO trip_reminder (id, booking_reference, ticket_id, trip_id, account_id, boarding_station_id, destination_station_id, scheduled_departure_at, effective_departure_at, remind_at, status)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9, 'scheduled')`,
       [
         randomUUID(),
         delayBookingId,
@@ -952,6 +952,7 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
         TRIP_917_LATE_ID,
         feeAccount,
         STN_BANHA,
+        STN_ALEX,
         lateBanhaDep,
         new Date(lateBanhaDep.getTime() - 24 * 3_600_000),
       ],

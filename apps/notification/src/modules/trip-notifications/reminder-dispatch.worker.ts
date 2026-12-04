@@ -43,7 +43,7 @@ export class ReminderDispatchWorker
 
   /** Drains in batches so a backlog does not wait a whole interval per batch. */
   async scan(): Promise<void> {
-    for (let batch = 0; batch < 10 && !this.stopping; batch += 1) {
+    while (!this.stopping) {
       const claimed = await this.reminders.runOnce(REMINDER_BATCH_SIZE);
       if (claimed < REMINDER_BATCH_SIZE) break;
     }

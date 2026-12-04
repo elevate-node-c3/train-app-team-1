@@ -9,6 +9,7 @@ import { NotificationInboxRepository } from '../notification-inbox.repository.js
 import { BookingOutcomeNotificationsService } from './booking-outcome-notifications.service.js';
 
 export const REMINDER_BATCH_SIZE = 50;
+export const REMINDER_SEND_CONCURRENCY = 10;
 
 /**
  * After this many leased attempts a reminder is retired rather than retried
@@ -18,8 +19,7 @@ export const REMINDER_BATCH_SIZE = 50;
 export const REMINDER_MAX_ATTEMPTS = 5;
 
 /**
- * Sends the reminders TA-112 scheduled. Its rows were seeded but nothing ever
- * fired them, so no traveller had been reminded of anything.
+ * Sends the durable leg reminders.
  *
  * A reminder is leased rather than marked sent up front, and only marked sent
  * once its channels are written, so a process that dies mid-delivery leaves the
@@ -41,12 +41,17 @@ export class ReminderDispatchService {
   async runOnce(limit = REMINDER_BATCH_SIZE, now = new Date()): Promise<number> {
     const due = await this.repository.claimDueReminders(now, limit);
 
-    for (const reminder of due) {
-      try {
-        await this.send(reminder);
-      } catch (error: unknown) {
-        await this.noteAttemptFailed(reminder, error);
-      }
+    for (let index = 0; index < due.length; index += REMINDER_SEND_CONCURRENCY) {
+      const batch = due.slice(index, index + REMINDER_SEND_CONCURRENCY);
+      await Promise.all(
+        batch.map(async (claim) => {
+          try {
+            await this.send(claim, now);
+          } catch (error: unknown) {
+            await this.noteAttemptFailed(claim, error);
+          }
+        }),
+      );
     }
 
     return due.length;
@@ -78,37 +83,61 @@ export class ReminderDispatchService {
   }
 
   private async send(
-    reminder: Awaited<
-      ReturnType<NotificationInboxRepository['claimDueReminders']>
-    >[number],
+    claim: { id: string; attempts: number },
+    now: Date,
   ): Promise<void> {
+    let reminder = await this.repository.reminderForDispatch(claim.id);
+    if (!reminder) return;
+
+    if (reminder.effectiveDepartureAt <= now) {
+      await this.repository.dropReminder(reminder.id, 'boarding_departed');
+      return;
+    }
+    if (reminder.remindAt > now) return;
+
     const leadHours = reminder.leadHours === 2 ? 2 : 24;
     const kind: NotificationKind =
       leadHours === 2 ? 'TRIP_REMINDER_2H' : 'TRIP_REMINDER_24H';
 
-    /*
-     * Rows seeded before the copy columns existed cannot be rendered, and no
-     * lookup would help: notification holds no trip data of its own. Retrying
-     * forever would be worse than retiring them, and none of them ever fired.
-     */
+    const recipient = await this.recipients.recipientFor(reminder.accountId);
+    reminder = await this.repository.reminderForDispatch(claim.id);
+    if (!reminder) return;
+
+    const channelSubmissionAt = new Date();
+    if (reminder.effectiveDepartureAt <= channelSubmissionAt) {
+      await this.repository.dropReminder(reminder.id, 'boarding_departed');
+      return;
+    }
+    if (reminder.remindAt > channelSubmissionAt) return;
+
+    // Legacy rows may lack passenger or train details that booking no longer
+    // publishes for an already-processed event.
     if (
       !reminder.originNameEn ||
       !reminder.destinationNameEn ||
-      !reminder.departureLocalDate ||
-      !reminder.departureLocalTime
+      reminder.trainNumber === null ||
+      reminder.passengers.length === 0 ||
+      reminder.passengers.some(
+        (passenger) =>
+          !passenger.passengerName?.trim() ||
+          passenger.coachNumber === null ||
+          !passenger.seatNumber?.trim(),
+      )
     ) {
-      await this.repository.markReminderSent(reminder.id);
+      await this.repository.dropReminder(
+        reminder.id,
+        'missing_reminder_details',
+      );
       this.logger.warn(
-        `Reminder ${reminder.id} retired: seeded before its copy was stored`,
+        `Reminder ${reminder.id} dropped: required travel details are missing`,
       );
       return;
     }
 
-    const recipient = await this.recipients.recipientFor(reminder.accountId);
-
     const copy = renderTripReminderInboxCopy(
       {
         bookingReference: reminder.bookingCode ?? reminder.bookingReference,
+        trainNumber: reminder.trainNumber,
         originStation: {
           en: reminder.originNameEn,
           ar: reminder.originNameAr ?? reminder.originNameEn,
@@ -117,31 +146,44 @@ export class ReminderDispatchService {
           en: reminder.destinationNameEn,
           ar: reminder.destinationNameAr ?? reminder.destinationNameEn,
         },
-        departureLocalDate: reminder.departureLocalDate,
-        departureLocalTime: reminder.departureLocalTime,
+        departureAt: reminder.effectiveDepartureAt,
+        passengers: reminder.passengers,
         leadHours,
       },
       recipient.language,
     );
+    const dedupKey = [
+      'trip_reminder',
+      reminder.bookingReference,
+      reminder.tripId,
+      reminder.boardingStationId,
+      reminder.destinationStationId,
+      leadHours,
+    ].join(':');
 
     await this.outcomes.record({
       accountId: reminder.accountId,
-      dedupKey: `trip_reminder:${reminder.ticketId}:${leadHours}`,
+      dedupKey,
       kind,
       language: recipient.language,
       copy,
       metadata: {
         bookingReference: reminder.bookingReference,
         bookingCode: reminder.bookingCode,
-        ticketId: reminder.ticketId,
         tripId: reminder.tripId,
+        passengers: reminder.passengers.map((passenger) => ({
+          ticketId: passenger.ticketId,
+          passengerName: passenger.passengerName,
+          coachNumber: passenger.coachNumber,
+          seatNumber: passenger.seatNumber,
+        })),
         leadHours,
       },
     });
 
     const failureRef = {
       accountId: reminder.accountId,
-      dedupKey: `trip_reminder:${reminder.ticketId}:${leadHours}`,
+      dedupKey,
       kind,
     };
 
@@ -159,7 +201,7 @@ export class ReminderDispatchService {
     await this.repository.markReminderSent(reminder.id);
 
     this.logger.log(
-      `${leadHours}h reminder sent to ${maskEmail(recipient.email)} for ticket ${reminder.ticketId}`,
+      `${leadHours}h reminder sent to ${maskEmail(recipient.email)} for booking ${reminder.bookingReference}`,
     );
   }
 }

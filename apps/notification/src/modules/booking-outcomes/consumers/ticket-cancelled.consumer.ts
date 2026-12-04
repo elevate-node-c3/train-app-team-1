@@ -7,6 +7,7 @@ import type {
 } from '@app/messaging/consumer/event-handler.port.js';
 
 import { NotificationRecipientService } from '../notification-recipient.service.js';
+import { NotificationInboxRepository } from '../../trip-notifications/notification-inbox.repository.js';
 import { renderTicketCancelledInboxCopy } from '../../trip-notifications/booking-outcome-inbox.template.js';
 import { BookingOutcomeNotificationsService } from '../../trip-notifications/services/booking-outcome-notifications.service.js';
 import { NodemailerEmailSender } from '../../verification-emails/email-sender.js';
@@ -28,10 +29,16 @@ export class TicketCancelledConsumer implements EventHandlerPort {
     private readonly recipients: NotificationRecipientService,
     private readonly emails: NodemailerEmailSender,
     private readonly outcomes: BookingOutcomeNotificationsService,
+    private readonly reminders: NotificationInboxRepository,
   ) {}
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
     const payload = parseTicketCancelledEvent(envelope);
+    await this.reminders.cancelRemindersForTicket(
+      payload.bookingReference,
+      payload.tripId,
+      payload.ticketId,
+    );
     const recipient = await this.recipients.recipientFor(payload.accountId);
 
     const dedupKey = `ticket_cancelled:${payload.ticketId}`;

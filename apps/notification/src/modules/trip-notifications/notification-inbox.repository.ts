@@ -19,8 +19,37 @@ import { NotificationInboxEntity } from './entities/notification-inbox.entity.js
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
 
-/** BR-53 asks for both leads; each gets its own row per ticket. */
+/** BR-53 asks for both leads; each leg and lead gets its own row. */
 const REMINDER_LEAD_HOURS = [24, 2] as const;
+
+export interface ReminderPassenger {
+  ticketId: string;
+  passengerRef: string | null;
+  passengerName: string | null;
+  coachNumber: number | null;
+  seatNumber: string | null;
+}
+
+export interface ReminderDispatchSnapshot {
+  id: string;
+  bookingReference: string;
+  bookingCode: string | null;
+  tripId: string;
+  accountId: string;
+  boardingStationId: string;
+  destinationStationId: string;
+  trainNumber: number | null;
+  scheduledDepartureAt: Date;
+  effectiveDepartureAt: Date;
+  remindAt: Date;
+  leadHours: 24 | 2;
+  attempts: number;
+  originNameEn: string | null;
+  originNameAr: string | null;
+  destinationNameEn: string | null;
+  destinationNameAr: string | null;
+  passengers: ReminderPassenger[];
+}
 
 @Injectable()
 export class NotificationInboxRepository {
@@ -236,7 +265,12 @@ export class NotificationInboxRepository {
           AND ($2::timestamptz IS NULL OR (created_at, id) < ($2::timestamptz, $3::uuid))
         ORDER BY created_at DESC, id DESC
         LIMIT $4`,
-      [input.accountId, decoded?.createdAt ?? null, decoded?.id ?? null, limit + 1],
+      [
+        input.accountId,
+        decoded?.createdAt ?? null,
+        decoded?.id ?? null,
+        limit + 1,
+      ],
     );
     const typed = rows as Array<{
       id: string;
@@ -324,106 +358,267 @@ export class NotificationInboxRepository {
   }
 
   /**
-   * One row per ticket per lead (BR-53 asks for 24 h and 2 h). The copy is
-   * denormalised from the event, so sending a reminder later needs no call to
-   * catalog or booking, and the station names are kept in both languages
-   * because the inbox entry renders in the reader's language.
+   * One row per booking leg and lead. Ticket details stay separate so a
+   * cancellation can remove one traveller without dropping the others.
    */
   async seedRemindersForBooking(
     bookingReference: string,
     accountId: string,
     tickets: readonly BookingConfirmedTicketV1[],
     bookingCode?: string,
+    issuedAt = new Date(),
   ): Promise<void> {
+    const legs = new Map<string, BookingConfirmedTicketV1[]>();
     for (const ticket of tickets) {
-      const scheduledDeparture = new Date(ticket.boarding.at.iso);
+      const key = [
+        ticket.tripId,
+        ticket.boarding.stationId,
+        ticket.alighting.stationId,
+      ].join(':');
+      const leg = legs.get(key) ?? [];
+      leg.push(ticket);
+      legs.set(key, leg);
+    }
 
+    for (const leg of legs.values()) {
+      const first = leg[0];
+      const scheduledDeparture = new Date(first.boarding.at.iso);
+      if (!Number.isFinite(scheduledDeparture.getTime())) {
+        throw new Error(
+          `Invalid boarding instant for ticket ${first.ticketId}`,
+        );
+      }
       for (const leadHours of REMINDER_LEAD_HOURS) {
         const remindAt = new Date(
           scheduledDeparture.getTime() - leadHours * 3_600_000,
         );
-        await this.reminders.query(
-          `INSERT INTO trip_reminder (
+        if (remindAt <= issuedAt) continue;
+
+        const inserted = unwrap<{ id: string }>(
+          await this.reminders.query(
+            `INSERT INTO trip_reminder (
              id, booking_reference, ticket_id, trip_id, account_id,
-             boarding_station_id, scheduled_departure_at, effective_departure_at,
+             boarding_station_id, destination_station_id, train_number,
+             scheduled_departure_at, effective_departure_at,
              boarding_delay_minutes, remind_at, status, lead_hours,
              booking_code, origin_name_en, origin_name_ar,
              destination_name_en, destination_name_ar,
              departure_local_date, departure_local_time
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $7, 0, $8, 'scheduled', $9,
-                   $10, $11, $12, $13, $14, $15, $16)
-           ON CONFLICT (ticket_id, lead_hours) DO NOTHING`,
-          [
-            randomUUID(),
-            bookingReference,
-            ticket.ticketId,
-            ticket.tripId,
-            accountId,
-            ticket.boarding.stationId,
-            scheduledDeparture,
-            remindAt,
-            leadHours,
-            bookingCode ?? null,
-            ticket.boarding.name.en,
-            ticket.boarding.name.ar,
-            ticket.alighting.name.en,
-            ticket.alighting.name.ar,
-            ticket.boarding.at.localDate,
-            ticket.boarding.at.localTime,
-          ],
+           SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $9, 0,
+                  $10, 'scheduled', $11, $12, $13, $14, $15, $16, $17, $18
+            WHERE NOT EXISTS (
+              SELECT 1 FROM trip_reminder_leg_cancellation
+               WHERE booking_reference = $2 AND trip_id = $4
+            )
+           ON CONFLICT (
+             booking_reference, trip_id, boarding_station_id,
+             destination_station_id, lead_hours
+           ) DO UPDATE SET updated_at = trip_reminder.updated_at
+           RETURNING id`,
+            [
+              randomUUID(),
+              bookingReference,
+              first.ticketId,
+              first.tripId,
+              accountId,
+              first.boarding.stationId,
+              first.alighting.stationId,
+              first.trainNumber,
+              scheduledDeparture,
+              remindAt,
+              leadHours,
+              bookingCode ?? null,
+              first.boarding.name.en,
+              first.boarding.name.ar,
+              first.alighting.name.en,
+              first.alighting.name.ar,
+              first.boarding.at.localDate,
+              first.boarding.at.localTime,
+            ],
+          ),
         );
+        const reminderId = inserted[0]?.id;
+        if (!reminderId) continue;
+
+        for (const ticket of leg) {
+          await this.reminders.query(
+            `INSERT INTO trip_reminder_ticket (
+               reminder_id, ticket_id, passenger_ref, passenger_name,
+               coach_number, seat_number
+             )
+             SELECT $1, $2, $3, $4, $5, $6
+              WHERE NOT EXISTS (
+                SELECT 1 FROM trip_reminder_ticket_cancellation
+                 WHERE booking_reference = $7
+                   AND trip_id = $8
+                   AND ticket_id = $2
+              )
+                AND NOT EXISTS (
+                SELECT 1 FROM trip_reminder_leg_cancellation
+                 WHERE booking_reference = $7 AND trip_id = $8
+              )
+             ON CONFLICT (reminder_id, ticket_id) DO UPDATE
+               SET passenger_ref = COALESCE(
+                     trip_reminder_ticket.passenger_ref, EXCLUDED.passenger_ref
+                   ),
+                   passenger_name = COALESCE(
+                     trip_reminder_ticket.passenger_name, EXCLUDED.passenger_name
+                   ),
+                   coach_number = COALESCE(
+                     trip_reminder_ticket.coach_number, EXCLUDED.coach_number
+                   ),
+                   seat_number = COALESCE(
+                     trip_reminder_ticket.seat_number, EXCLUDED.seat_number
+                   )
+               WHERE trip_reminder_ticket.status = 'active'`,
+            [
+              reminderId,
+              ticket.ticketId,
+              ticket.passengerRef,
+              ticket.passengerName,
+              ticket.coachNumber,
+              ticket.seatNumber,
+              bookingReference,
+              ticket.tripId,
+            ],
+          );
+        }
       }
     }
   }
 
-  /**
-   * Claims due reminders by leasing them, not by marking them sent: a process
-   * that dies between the claim and the delivery would otherwise lose the
-   * reminder for good. Pushing `remind_at` out means a lost attempt simply
-   * comes due again, and the inbox `dedup_key` keeps the retry from producing
-   * a second entry. SKIP LOCKED keeps two instances off the same row.
-   */
+  /** A lease plus SKIP LOCKED lets any instance claim a due leg only once. */
   async claimDueReminders(
     now: Date,
     limit: number,
     leaseMinutes = 2,
-  ): Promise<TripReminderEntity[]> {
-    return unwrap<TripReminderEntity>(
+  ): Promise<Array<{ id: string; attempts: number }>> {
+    return unwrap<{ id: string; attempts: number }>(
       await this.reminders.query(
-        `UPDATE trip_reminder
-            SET remind_at = $3::timestamptz + ($4 * interval '1 minute'),
+        `WITH departed AS (
+           UPDATE trip_reminder
+              SET status = 'dropped',
+                  drop_reason = 'boarding_departed',
+                  lease_until = NULL,
+                  updated_at = now()
+            WHERE status = 'scheduled' AND effective_departure_at <= $1
+         ), superseded AS (
+           UPDATE trip_reminder reminder
+              SET status = 'dropped',
+                  drop_reason = 'superseded_by_2h',
+                  lease_until = NULL,
+                  updated_at = now()
+            WHERE reminder.status = 'scheduled'
+              AND reminder.lead_hours = 24
+              AND reminder.remind_at <= $1
+              AND reminder.effective_departure_at > $1
+              AND EXISTS (
+                SELECT 1
+                  FROM trip_reminder two_hour
+                 WHERE two_hour.booking_reference = reminder.booking_reference
+                   AND two_hour.trip_id = reminder.trip_id
+                   AND two_hour.boarding_station_id = reminder.boarding_station_id
+                   AND two_hour.destination_station_id = reminder.destination_station_id
+                   AND two_hour.lead_hours = 2
+                   AND two_hour.status = 'scheduled'
+                   AND two_hour.remind_at <= $1
+                   AND two_hour.effective_departure_at > $1
+              )
+         ), due AS (
+           SELECT reminder.id
+             FROM trip_reminder reminder
+            WHERE reminder.status = 'scheduled'
+              AND reminder.remind_at <= $1
+              AND (reminder.lease_until IS NULL OR reminder.lease_until <= $1)
+              AND reminder.effective_departure_at > $1
+              AND EXISTS (
+                SELECT 1 FROM trip_reminder_ticket passenger
+                 WHERE passenger.reminder_id = reminder.id
+                   AND passenger.status = 'active'
+              )
+              AND NOT (
+                reminder.lead_hours = 24
+                AND EXISTS (
+                  SELECT 1
+                    FROM trip_reminder two_hour
+                   WHERE two_hour.booking_reference = reminder.booking_reference
+                     AND two_hour.trip_id = reminder.trip_id
+                     AND two_hour.boarding_station_id = reminder.boarding_station_id
+                     AND two_hour.destination_station_id = reminder.destination_station_id
+                     AND two_hour.lead_hours = 2
+                     AND two_hour.status = 'scheduled'
+                     AND two_hour.remind_at <= $1
+                     AND two_hour.effective_departure_at > $1
+                )
+              )
+            ORDER BY reminder.remind_at, reminder.id
+            LIMIT $2
+            FOR UPDATE SKIP LOCKED
+         )
+         UPDATE trip_reminder reminder
+            SET lease_until = $1::timestamptz + ($3 * interval '1 minute'),
                 attempts = attempts + 1,
                 updated_at = now()
-          WHERE id IN (
-            SELECT id FROM trip_reminder
-             WHERE status = 'scheduled' AND remind_at <= $1
-             ORDER BY remind_at
-             LIMIT $2
-             FOR UPDATE SKIP LOCKED
-          )
-         RETURNING id, booking_reference AS "bookingReference",
-                   ticket_id AS "ticketId", trip_id AS "tripId",
-                   account_id AS "accountId", lead_hours AS "leadHours",
-                   attempts,
-                   booking_code AS "bookingCode",
-                   origin_name_en AS "originNameEn",
-                   origin_name_ar AS "originNameAr",
-                   destination_name_en AS "destinationNameEn",
-                   destination_name_ar AS "destinationNameAr",
-                   departure_local_date AS "departureLocalDate",
-                   departure_local_time AS "departureLocalTime"`,
-        [now, limit, now, leaseMinutes],
+           FROM due
+          WHERE reminder.id = due.id
+         RETURNING reminder.id, reminder.attempts`,
+        [now, limit, leaseMinutes],
       ),
     );
   }
 
-  /** Only after every channel for this reminder has been written. */
+  async reminderForDispatch(
+    id: string,
+  ): Promise<ReminderDispatchSnapshot | null> {
+    const rows = unwrap<ReminderDispatchSnapshot>(
+      await this.reminders.query(
+        `SELECT reminder.id,
+                reminder.booking_reference AS "bookingReference",
+                reminder.booking_code AS "bookingCode",
+                reminder.trip_id AS "tripId",
+                reminder.account_id AS "accountId",
+                reminder.boarding_station_id AS "boardingStationId",
+                reminder.destination_station_id AS "destinationStationId",
+                reminder.train_number AS "trainNumber",
+                reminder.scheduled_departure_at AS "scheduledDepartureAt",
+                reminder.effective_departure_at AS "effectiveDepartureAt",
+                reminder.remind_at AS "remindAt",
+                reminder.lead_hours AS "leadHours",
+                reminder.attempts,
+                reminder.origin_name_en AS "originNameEn",
+                reminder.origin_name_ar AS "originNameAr",
+                reminder.destination_name_en AS "destinationNameEn",
+                reminder.destination_name_ar AS "destinationNameAr",
+                COALESCE(
+                  json_agg(jsonb_build_object(
+                    'ticketId', passenger.ticket_id,
+                    'passengerRef', passenger.passenger_ref,
+                    'passengerName', passenger.passenger_name,
+                    'coachNumber', passenger.coach_number,
+                    'seatNumber', passenger.seat_number
+                  )) FILTER (WHERE passenger.ticket_id IS NOT NULL),
+                  '[]'::json
+                ) AS passengers
+           FROM trip_reminder reminder
+           LEFT JOIN trip_reminder_ticket passenger
+             ON passenger.reminder_id = reminder.id
+            AND passenger.status = 'active'
+          WHERE reminder.id = $1
+            AND reminder.status = 'scheduled'
+          GROUP BY reminder.id`,
+        [id],
+      ),
+    );
+    return rows[0] ?? null;
+  }
+
+  /** Only after all durable channels have accepted the reminder. */
   async markReminderSent(id: string): Promise<void> {
     await this.reminders.query(
       `UPDATE trip_reminder
-          SET status = 'sent', sent_at = now(), updated_at = now()
-        WHERE id = $1`,
+          SET status = 'sent', sent_at = now(), lease_until = NULL, updated_at = now()
+        WHERE id = $1 AND status = 'scheduled'`,
       [id],
     );
   }
@@ -436,9 +631,19 @@ export class NotificationInboxRepository {
   async markReminderFailed(id: string): Promise<void> {
     await this.reminders.query(
       `UPDATE trip_reminder
-          SET status = 'failed', updated_at = now()
-        WHERE id = $1`,
+          SET status = 'failed', lease_until = NULL, updated_at = now()
+        WHERE id = $1 AND status = 'scheduled'`,
       [id],
+    );
+  }
+
+  async dropReminder(id: string, reason: string): Promise<void> {
+    await this.reminders.query(
+      `UPDATE trip_reminder
+          SET status = 'dropped', drop_reason = $2,
+              lease_until = NULL, updated_at = now()
+        WHERE id = $1 AND status = 'scheduled'`,
+      [id, reason],
     );
   }
 
@@ -447,10 +652,56 @@ export class NotificationInboxRepository {
     bookingReference: string,
     tripId: string,
   ): Promise<void> {
+    await entityManagerOf(ctx).query(
+      `INSERT INTO trip_reminder_leg_cancellation (booking_reference, trip_id)
+       VALUES ($1, $2)
+       ON CONFLICT (booking_reference, trip_id) DO NOTHING`,
+      [bookingReference, tripId],
+    );
     await this.remindersManager(ctx).query(
       `UPDATE trip_reminder
-          SET status = 'cancelled', updated_at = now()
+          SET status = 'cancelled', lease_until = NULL, updated_at = now()
         WHERE booking_reference = $1 AND trip_id = $2 AND status = 'scheduled'`,
+      [bookingReference, tripId],
+    );
+  }
+
+  async cancelRemindersForTicket(
+    bookingReference: string,
+    tripId: string,
+    ticketId: string,
+  ): Promise<void> {
+    await this.reminders.manager.query(
+      `INSERT INTO trip_reminder_ticket_cancellation (
+         booking_reference, trip_id, ticket_id
+       )
+       VALUES ($1, $2, $3)
+       ON CONFLICT (booking_reference, trip_id, ticket_id) DO NOTHING`,
+      [bookingReference, tripId, ticketId],
+    );
+    await this.reminders.manager.query(
+      `UPDATE trip_reminder_ticket passenger
+          SET status = 'cancelled'
+         FROM trip_reminder reminder
+        WHERE passenger.reminder_id = reminder.id
+          AND reminder.booking_reference = $1
+          AND reminder.trip_id = $2
+          AND passenger.ticket_id = $3
+          AND passenger.status = 'active'`,
+      [bookingReference, tripId, ticketId],
+    );
+    await this.reminders.query(
+      `UPDATE trip_reminder reminder
+          SET status = 'cancelled', lease_until = NULL, updated_at = now()
+        WHERE reminder.booking_reference = $1
+          AND reminder.trip_id = $2
+          AND reminder.status = 'scheduled'
+          AND NOT EXISTS (
+            SELECT 1
+              FROM trip_reminder_ticket passenger
+             WHERE passenger.reminder_id = reminder.id
+               AND passenger.status = 'active'
+          )`,
       [bookingReference, tripId],
     );
   }
@@ -495,9 +746,7 @@ function encodeCursor(createdAt: Date, id: string): string {
   return Buffer.from(`${createdAt.toISOString()}|${id}`).toString('base64url');
 }
 
-function decodeCursor(
-  cursor?: string,
-): { createdAt: Date; id: string } | null {
+function decodeCursor(cursor?: string): { createdAt: Date; id: string } | null {
   if (!cursor) return null;
   try {
     const raw = Buffer.from(cursor, 'base64url').toString('utf8');
@@ -522,4 +771,3 @@ function unwrap<T>(result: unknown): T[] {
   }
   return result as T[];
 }
-
