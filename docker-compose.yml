@@ -16,6 +16,8 @@ x-service: &service
     GRPC_PORT: 50051
     REDIS_URL: redis://redis:6379
     RABBITMQ_URL: amqp://${RABBITMQ_USER:-train_app}:${RABBITMQ_PASSWORD:-train_app}@rabbitmq:5672
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    TRACING_ENABLED: ${TRACING_ENABLED:-true}
 
 services:
   postgres:
@@ -100,6 +102,16 @@ services:
       timeout: 5s
       retries: 5
       start_period: 10s
+
+  # No service depends on Jaeger: tracing must never gate a boot or a request.
+  jaeger:
+    image: jaegertracing/all-in-one:1.62
+    restart: unless-stopped
+    environment:
+      COLLECTOR_OTLP_ENABLED: 'true'
+    ports:
+      # Local-only trace UI.
+      - '127.0.0.1:${JAEGER_UI_PORT:-16686}:16686'
 
   catalog:
     <<: *service
