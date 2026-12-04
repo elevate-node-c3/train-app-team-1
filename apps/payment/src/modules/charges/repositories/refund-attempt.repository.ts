@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { In, type Repository } from 'typeorm';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import { RefundAttemptEntity } from '../entities/refund-attempt.entity.js';
@@ -275,5 +275,16 @@ export class RefundAttemptRepository {
     await em
       .getRepository(RefundAttemptEntity)
       .update({ id, leaseOwner: workerId }, { leaseOwner: null, leaseUntil: null, updatedAt: new Date() });
+  }
+
+  async findLatestByRefundIds(
+    refundIds: readonly string[],
+  ): Promise<RefundAttemptEntity[]> {
+    const ids = [...new Set(refundIds.filter(Boolean))];
+    if (ids.length === 0) return [];
+    return this.attempts.find({
+      where: { refundId: In(ids) },
+      order: { attemptNumber: 'DESC' },
+    });
   }
 }

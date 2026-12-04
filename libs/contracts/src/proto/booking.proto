@@ -18,6 +18,14 @@ service BookingService {
   rpc AbandonBooking (ContinueBookingRequest) returns (BookingResponse);
   rpc GetBooking (ContinueBookingRequest) returns (BookingResponse);
   rpc GetTripCancellationProgress (GetTripCancellationProgressRequest) returns (GetTripCancellationProgressResponse);
+
+  // Reconciliation & stuck-saga sweeper (PLAT-4).
+  rpc GetReconciliationSnapshot (GetReconciliationSnapshotRequest) returns (GetReconciliationSnapshotResponse);
+  rpc ReconcilePaidBooking (ReconcilePaidBookingRequest) returns (ReconcilePaidBookingResponse);
+  rpc RunSagaSweep (RunSagaSweepRequest) returns (RunSagaSweepResponse);
+  rpc ListParkedSagas (ListParkedSagasRequest) returns (ListParkedSagasResponse);
+  rpc UnparkSaga (UnparkSagaRequest) returns (UnparkSagaResponse);
+  rpc GetSagaSweepReport (GetSagaSweepReportRequest) returns (GetSagaSweepReportResponse);
 }
 
 message SubmitBookingRequest {
@@ -313,4 +321,134 @@ message BookingTripCancellationProgress {
 
 message GetTripCancellationProgressResponse {
   BookingTripCancellationProgress progress = 1;
+}
+
+message GetReconciliationSnapshotRequest {
+  string fromIso = 1;
+  string toIso = 2;
+  repeated string bookingReferences = 3;
+}
+
+message BookingReconciliationRecord {
+  string bookingReference = 1;
+  string accountId = 2;
+  string flowState = 3;
+  string status = 4;
+  int32 totalPiastres = 5;
+  string currency = 6;
+  string paymentReference = 7;
+  string paymentSucceededAt = 8;
+  string sagaStep = 9;
+  int32 ticketCount = 10;
+  int32 activeTicketCount = 11;
+  bool parked = 12;
+  string parkedReason = 13;
+  string createdAt = 14;
+  string updatedAt = 15;
+  bool chargeCancelled = 16;
+}
+
+message GetReconciliationSnapshotResponse {
+  repeated BookingReconciliationRecord bookings = 1;
+}
+
+message ReconcilePaidBookingRequest {
+  string bookingReference = 1;
+  string paymentEventId = 2;
+  string paymentReference = 3;
+  int32 amountPiastres = 4;
+  string currency = 5;
+  string correlationId = 6;
+}
+
+message ReconcilePaidBookingResponse {
+  string outcome = 1;
+  string flowStateBefore = 2;
+  string flowStateAfter = 3;
+  int32 ticketCount = 4;
+  string refundId = 5;
+}
+
+message RunSagaSweepRequest {
+  optional string actorAccountId = 1;
+}
+
+message SagaSweepItem {
+  string targetType = 1;
+  string targetId = 2;
+  string action = 3;
+  string flowStateBefore = 4;
+  string flowStateAfter = 5;
+  string reason = 6;
+}
+
+message RunSagaSweepResponse {
+  string sweepRunId = 1;
+  int32 resumedCount = 2;
+  int32 compensatedCount = 3;
+  int32 parkedCount = 4;
+  repeated SagaSweepItem items = 5;
+}
+
+message ListParkedSagasRequest {
+  int32 limit = 1;
+}
+
+message ParkedSagaSummary {
+  string targetType = 1;
+  string targetId = 2;
+  string flowState = 3;
+  string sagaStep = 4;
+  int32 attempts = 5;
+  string parkedAt = 6;
+  string parkedReason = 7;
+  string accountId = 8;
+}
+
+message ListParkedSagasResponse {
+  repeated ParkedSagaSummary items = 1;
+}
+
+message UnparkSagaRequest {
+  string targetId = 1;
+  optional string targetType = 2;
+  optional string actorAccountId = 3;
+}
+
+message UnparkSagaResponse {
+  string targetType = 1;
+  string targetId = 2;
+  string status = 3;
+  string flowState = 4;
+}
+
+message GetSagaSweepReportRequest {
+  optional string fromIso = 1;
+  optional string toIso = 2;
+  optional string action = 3;
+  optional string actorType = 4;
+  int32 limit = 5;
+}
+
+message SagaSweepAuditEntry {
+  string id = 1;
+  string sweepRunId = 2;
+  string targetType = 3;
+  string targetId = 4;
+  string flowStateBefore = 5;
+  string sagaStepBefore = 6;
+  string flowStateAfter = 7;
+  string sagaStepAfter = 8;
+  string action = 9;
+  string reason = 10;
+  int32 attempts = 11;
+  string actorType = 12;
+  string actorAccountId = 13;
+  string correlationId = 14;
+  string occurredAt = 15;
+}
+
+message GetSagaSweepReportResponse {
+  repeated SagaSweepAuditEntry sweeps = 1;
+  repeated ParkedSagaSummary parked = 2;
 }

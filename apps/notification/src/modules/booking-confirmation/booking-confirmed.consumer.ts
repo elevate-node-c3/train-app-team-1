@@ -45,6 +45,15 @@ export class BookingConfirmedConsumer implements EventHandlerPort {
 
   async handle(envelope: EventEnvelope): Promise<EventHandlingResult> {
     const payload = parseBookingConfirmedEvent(envelope);
+    if (this.inbox) {
+      const tripIds = [...new Set(payload.tickets.map((ticket) => ticket.tripId))];
+      if (await this.inbox.hasCancelledTrip(tripIds)) {
+        this.logger.log(
+          `Skipped booking.confirmed ${envelope.id} for booking ${payload.bookingReference}: referenced trip was cancelled`,
+        );
+        return { status: 'skipped', skipReason: 'trip_cancelled' };
+      }
+    }
     const recipient = await this.recipients.recipientFor(payload.accountId);
 
     const attachments = await Promise.all(

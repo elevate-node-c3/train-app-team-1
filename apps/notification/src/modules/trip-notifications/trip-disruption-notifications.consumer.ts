@@ -4,11 +4,14 @@ import {
   BOOKING_AFFECTED_BY_DELAY_VERSION,
   TRIP_CANCELLATION_BOOKING_VOIDED_EVENT_TYPE,
   TRIP_CANCELLATION_BOOKING_VOIDED_VERSION,
+  TRIP_CANCELLED_EVENT_TYPE,
+  TRIP_CANCELLED_VERSION,
   TRIP_DELAYED_EVENT_TYPE,
   TRIP_DELAYED_VERSION,
   type BookingAffectedByDelayPayloadV1,
   type EventEnvelope,
   type TripCancellationBookingVoidedPayloadV1,
+  type TripCancelledPayloadV1,
   type TripDelayedPayloadV1,
 } from '@app/contracts';
 import type {
@@ -25,6 +28,7 @@ export const NOTIFICATION_DISRUPTION_QUEUES = {
     'notification.booking.trip-cancellation.booking-voided',
   [BOOKING_AFFECTED_BY_DELAY_EVENT_TYPE]:
     'notification.booking.trip-affected-by-delay',
+  [TRIP_CANCELLED_EVENT_TYPE]: 'notification.catalog.trip.cancelled',
   [TRIP_DELAYED_EVENT_TYPE]: 'notification.catalog.trip.delayed',
 } as const;
 
@@ -54,6 +58,13 @@ export function createTripDisruptionNotificationSubscriptions(
       eventType: TRIP_DELAYED_EVENT_TYPE,
       version: TRIP_DELAYED_VERSION,
       queueName: NOTIFICATION_DISRUPTION_QUEUES[TRIP_DELAYED_EVENT_TYPE],
+      handler,
+      retryIndefinitely: true,
+    },
+    {
+      eventType: TRIP_CANCELLED_EVENT_TYPE,
+      version: TRIP_CANCELLED_VERSION,
+      queueName: NOTIFICATION_DISRUPTION_QUEUES[TRIP_CANCELLED_EVENT_TYPE],
       handler,
       retryIndefinitely: true,
     },
@@ -117,6 +128,24 @@ export class TripDisruptionNotificationsConsumer implements EventHandlerPort {
       }
       await this.service.handleTripDelayed(
         envelope.payload as TripDelayedPayloadV1,
+      );
+      return { status: 'handled' };
+    }
+
+    if (envelope.type === TRIP_CANCELLED_EVENT_TYPE) {
+      const payload = asObject(envelope.payload);
+      if (
+        typeof payload.tripId !== 'string' ||
+        payload.tripId.length === 0 ||
+        typeof payload.cancellationId !== 'string'
+      ) {
+        throw new PermanentEventError(
+          'Malformed trip cancelled payload',
+          'invalid-payload',
+        );
+      }
+      await this.service.handleTripCancelled(
+        envelope.payload as TripCancelledPayloadV1,
       );
       return { status: 'handled' };
     }

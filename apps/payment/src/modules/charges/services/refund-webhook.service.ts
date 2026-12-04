@@ -83,6 +83,7 @@ export class RefundWebhookService {
         if (!refund) return;
 
         if (stripeStatus === 'succeeded') {
+          const refundedAtCairoDate = stripeRefundCairoDate(stripeRefund);
           await this.attempts.markSucceeded(ctx, c.attemptId, 'succeeded', stripeRefund);
           const isOld = refund.currentAttemptId !== c.attemptId;
           if (isOld) {
@@ -91,7 +92,7 @@ export class RefundWebhookService {
               ctx,
               refund.id,
               c.attemptId,
-              cairoCivilDateOf(new Date()),
+              refundedAtCairoDate,
             );
             if (moved) {
               await this.outbox.append(ctx, buildRefundCompleted({
@@ -108,14 +109,14 @@ export class RefundWebhookService {
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
                   amountPiastres: refund.amountPiastres,
-                  refundedAtCairoDate: cairoCivilDateOf(new Date()),
+                  refundedAtCairoDate,
                   reconciled: true,
                 },
               }));
               applied++;
             }
           } else {
-            const moved = await this.refunds.markRefunded(ctx, refund.id, c.attemptId, cairoCivilDateOf(new Date()));
+            const moved = await this.refunds.markRefunded(ctx, refund.id, c.attemptId, refundedAtCairoDate);
             if (moved) {
               await this.outbox.append(ctx, buildRefundCompleted({
                 eventId: uuid(),
@@ -131,7 +132,7 @@ export class RefundWebhookService {
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
                   amountPiastres: refund.amountPiastres,
-                  refundedAtCairoDate: cairoCivilDateOf(new Date()),
+                  refundedAtCairoDate,
                   reconciled: true,
                 },
               }));
@@ -272,6 +273,7 @@ export class RefundWebhookService {
     }
 
     if (status === 'succeeded') {
+      const refundedAtCairoDate = stripeRefundCairoDate(refundObj);
       // mark attempt succeeded (conditional)
       const attemptMoved = await this.attempts.markSucceeded(ctx, attempt.id, status, refundObj);
       if (attemptMoved && isOldAttempt) {
@@ -280,7 +282,7 @@ export class RefundWebhookService {
       }
       // move logical refund only if current attempt
       if (!isOldAttempt) {
-        const moved = await this.refunds.markRefunded(ctx, refund.id, attempt.id, cairoDate());
+        const moved = await this.refunds.markRefunded(ctx, refund.id, attempt.id, refundedAtCairoDate);
         if (moved) {
           await this.outbox.append(ctx, buildRefundCompleted({
             eventId: uuid(),
@@ -296,7 +298,7 @@ export class RefundWebhookService {
               bookingReference: refund.bookingReference,
               accountId: refund.accountId,
               amountPiastres: refund.amountPiastres,
-              refundedAtCairoDate: cairoCivilDateOf(new Date()),
+              refundedAtCairoDate,
               reconciled: false,
             },
           }));
@@ -338,7 +340,7 @@ export class RefundWebhookService {
             ctx,
             refund.id,
             attempt.id,
-            cairoCivilDateOf(new Date()),
+            refundedAtCairoDate,
           );
           if (moved) {
             await this.outbox.append(
@@ -357,7 +359,7 @@ export class RefundWebhookService {
                   bookingReference: refund.bookingReference,
                   accountId: refund.accountId,
                   amountPiastres: refund.amountPiastres,
-                  refundedAtCairoDate: cairoCivilDateOf(new Date()),
+                  refundedAtCairoDate,
                   reconciled: true,
                 },
               }),
@@ -406,8 +408,10 @@ export class RefundWebhookService {
   }
 }
 
-function cairoDate(): string {
-  const now = new Date();
-  const fmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit' });
-  return fmt.format(now);
+function stripeRefundCairoDate(refundObj?: { created?: number } | null): string {
+  const createdSeconds = refundObj?.created;
+  if (typeof createdSeconds === 'number' && Number.isFinite(createdSeconds) && createdSeconds > 0) {
+    return cairoCivilDateOf(new Date(createdSeconds * 1000));
+  }
+  return cairoCivilDateOf(new Date());
 }

@@ -249,4 +249,50 @@ export class RefundRepository {
       [chargeId],
     );
   }
+
+  async listForReconciliation(input: {
+    from: Date;
+    to: Date;
+    refundIds?: readonly string[];
+  }): Promise<RefundEntity[]> {
+    const ids = [...new Set((input.refundIds ?? []).filter((id) => UUID_RE.test(id)))];
+    const qb = this.refunds.createQueryBuilder('r');
+    qb.where("r.status = 'pending'").orWhere(
+      '(r.created_at >= :from AND r.created_at <= :to)',
+      { from: input.from, to: input.to },
+    );
+    if (ids.length > 0) {
+      qb.orWhere('r.id IN (:...ids)', { ids });
+    }
+    return qb.orderBy('r.created_at', 'ASC').getMany();
+  }
+
+  async findStatusByLookup(input: {
+    refundId?: string;
+    requestKey?: string;
+    ticketId?: string;
+  }): Promise<RefundEntity | null> {
+    if (input.refundId && UUID_RE.test(input.refundId)) {
+      const byId = await this.refunds.findOne({ where: { id: input.refundId } });
+      if (byId) return byId;
+    }
+    if (input.requestKey) {
+      const byKey = await this.refunds.findOne({
+        where: { requestKey: input.requestKey },
+      });
+      if (byKey) return byKey;
+    }
+    if (input.ticketId && UUID_RE.test(input.ticketId)) {
+      return (
+        (await this.refunds.findOne({
+          where: { ticketId: input.ticketId },
+          order: { createdAt: 'DESC' },
+        })) ?? null
+      );
+    }
+    return null;
+  }
 }
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

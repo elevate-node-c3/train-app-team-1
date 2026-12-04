@@ -51,6 +51,9 @@ export class BookingConfirmationService {
       case 'refunding':
         await this.payRefund(draft);
         return;
+      case 'refund_pending':
+        await this.pollPendingRefund(draft);
+        return;
       default:
         return;
     }
@@ -262,7 +265,7 @@ export class BookingConfirmationService {
       return;
     }
 
-    if (result.status === 'REFUNDED') {
+    if (result.status === 'REFUNDED' || result.status === 'ALREADY_REFUNDED') {
       if (result.amountPiastres !== draft.totalPiastres) {
         throw new BookingFlowFault('Payment did not accept the full locked refund');
       }
@@ -304,5 +307,61 @@ export class BookingConfirmationService {
     }
 
     throw new BookingFlowFault('Payment did not accept the full locked refund');
+  }
+
+  private async pollPendingRefund(draft: BookingDraftEntity): Promise<void> {
+    const status = await this.clients.getRefundStatus(
+      {
+        refundId: draft.refundReference || undefined,
+        requestKey: `booking:${draft.id}:refund`,
+      },
+      draft.correlationId ?? draft.id,
+    );
+
+    if (status.status === 'REFUNDED') {
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        const recorded = await this.repository.recordRefundOutcome(
+          ctx,
+          draft.id,
+          {
+            status: 'refunded',
+            refundId: status.refundId,
+            refundedAtCairoDate: status.refundedAtCairoDate || undefined,
+            reconciled: true,
+          },
+        );
+        if (!recorded) return;
+        await this.outbox.append(
+          ctx,
+          buildBookingRefunded({
+            eventId: randomUUID(),
+            correlationId: draft.correlationId ?? draft.id,
+            occurredAt: new Date(),
+            payload: {
+              bookingReference: draft.id,
+              accountId: draft.userId,
+              amountPiastres: draft.totalPiastres ?? 0,
+              reasonKey:
+                (draft.cancellationReasonKey as BookingRefundedReasonKey) ??
+                'REASON_NO_SEATS_AFTER_LATE_PAYMENT',
+            },
+          }),
+        );
+      });
+      return;
+    }
+
+    if (status.status === 'FAILED') {
+      await this.unitOfWork.withTransaction(async (ctx) => {
+        await this.repository.recordRefundOutcome(ctx, draft.id, {
+          status: 'failed',
+          refundId: status.refundId || draft.refundReference,
+          failureCode: status.failureCode || 'REFUND_FAILED',
+        });
+      });
+      return;
+    }
+
+    throw new BookingFlowFault('Refund is still pending settlement at payment service');
   }
 }

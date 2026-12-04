@@ -6,6 +6,11 @@ import {
   MigrationModule,
   createTypeOrmAsyncOptions,
 } from '@app/common';
+import {
+  DeadLetterAdminModule,
+  MessagingModule,
+  OutboxModule,
+} from '@app/messaging';
 import { migrations } from './database/migrations/index.js';
 import { SecurityModule } from './common/security/security.module.js';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard.js';
@@ -28,6 +33,9 @@ import { ServiceInfoController } from './service-info.controller.js';
       createTypeOrmAsyncOptions(undefined, { migrations }),
     ),
     CommonModule,
+    MessagingModule,
+    OutboxModule,
+    DeadLetterAdminModule.forService('gateway', { exposeGrpc: false }),
     MigrationModule,
     HealthModule,
     SecurityModule,

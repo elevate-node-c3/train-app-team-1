@@ -1,7 +1,13 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import type { ConsumeMessage } from 'amqplib';
+import { redactPii } from '@app/common/logging/pii-redactor.js';
 import type { EventEnvelope } from '@app/contracts';
-import { DEATH_REASON_HEADER } from '../amqp-headers.js';
+import {
+  CORRELATION_ID_HEADER,
+  DEATH_REASON_HEADER,
+  DLQ_ID_HEADER,
+  DLQ_REPLAY_HEADER,
+} from '../amqp-headers.js';
 import {
   DEAD_LETTER_EXCHANGE,
   RETRY_EXCHANGE,
@@ -13,6 +19,10 @@ import {
   type PermanentEventReason,
 } from '../event-errors.js';
 import { retryDelaysFor } from './consumer-config.js';
+import {
+  DEAD_LETTER_STORE,
+  type DeadLetterStorePort,
+} from './dead-letter.port.js';
 import type { EventSubscription } from './event-subscription.js';
 import { MessageRepublisher } from './message-republisher.js';
 import {
@@ -34,6 +44,9 @@ export class EventFailureRouter {
     private readonly republisher: MessageRepublisher,
     @Inject(PROCESSED_EVENT_STORE)
     private readonly processedEvents: ProcessedEventStorePort,
+    @Optional()
+    @Inject(DEAD_LETTER_STORE)
+    private readonly deadLetters?: DeadLetterStorePort,
   ) {}
 
   async route(
@@ -45,6 +58,7 @@ export class EventFailureRouter {
   ): Promise<Disposition> {
     const reason = messageOf(error);
     const headers = this.republisher.headersFor(message, envelope, attempt);
+    const isReplay = isDlqReplay(message);
 
     try {
       if (isPermanentEventError(error)) {
@@ -52,9 +66,22 @@ export class EventFailureRouter {
           subscription,
           message,
           envelope,
+          attempt,
           headers,
           reason,
           error.reason,
+        );
+      }
+
+      if (isReplay) {
+        return await this.deadLetter(
+          subscription,
+          message,
+          envelope,
+          attempt,
+          headers,
+          reason,
+          'replay-failed',
         );
       }
 
@@ -82,6 +109,7 @@ export class EventFailureRouter {
         subscription,
         message,
         envelope,
+        attempt,
         headers,
         reason,
         'retries-exhausted',
@@ -106,18 +134,35 @@ export class EventFailureRouter {
     const reason: PermanentEventReason = isPermanentEventError(error)
       ? error.reason
       : 'invalid-payload';
-    const headers = this.republisher.headersFor(
-      message,
-      undefined,
-      this.republisher.attemptFrom(message),
-    );
+    const attempts = this.republisher.attemptFrom(message);
+    const headers = this.republisher.headersFor(message, undefined, attempts);
+    const existingDlqId = headerValue(message.properties.headers, DLQ_ID_HEADER);
+    const correlationId =
+      headerValue(headers, CORRELATION_ID_HEADER) ?? 'unknown';
 
     try {
+      const recorded = await this.deadLetters?.record({
+        dlqId: existingDlqId,
+        queueName: subscription.queueName,
+        eventId: null,
+        eventType: subscription.eventType,
+        eventVersion: subscription.version,
+        correlationId,
+        failureReason: redactPii(messageOf(error)),
+        deathReason: reason,
+        attempts,
+        rawPayload: message.content.toString('utf8'),
+        rawHeaders: headers,
+      });
       await this.republisher.republish(
         DEAD_LETTER_EXCHANGE,
         subscription.queueName,
         message,
-        { ...headers, [DEATH_REASON_HEADER]: reason },
+        {
+          ...headers,
+          [DEATH_REASON_HEADER]: reason,
+          ...(recorded?.id ? { [DLQ_ID_HEADER]: recorded.id } : {}),
+        },
         undefined,
       );
       return 'ack';
@@ -135,18 +180,51 @@ export class EventFailureRouter {
     subscription: EventSubscription,
     message: ConsumeMessage,
     envelope: EventEnvelope,
+    attempt: number,
     headers: Record<string, unknown>,
     reason: string,
     deathReason: string,
   ): Promise<Disposition> {
     await this.processedEvents.markFailed(envelope.id, reason);
+    const existingDlqId = headerValue(message.properties.headers, DLQ_ID_HEADER);
+    const recorded = await this.deadLetters?.record({
+      dlqId: existingDlqId,
+      queueName: subscription.queueName,
+      eventId: envelope.id,
+      eventType: envelope.type,
+      eventVersion: envelope.version,
+      correlationId: envelope.correlationId,
+      failureReason: redactPii(reason),
+      deathReason,
+      attempts: attempt,
+      rawPayload: message.content.toString('utf8'),
+      rawHeaders: headers,
+    });
     await this.republisher.republish(
       DEAD_LETTER_EXCHANGE,
       subscription.queueName,
       message,
-      { ...headers, [DEATH_REASON_HEADER]: deathReason },
+      {
+        ...headers,
+        [DEATH_REASON_HEADER]: deathReason,
+        ...(recorded?.id ? { [DLQ_ID_HEADER]: recorded.id } : {}),
+      },
       envelope.id,
     );
     return 'ack';
   }
+}
+
+function isDlqReplay(message: ConsumeMessage): boolean {
+  return headerValue(message.properties.headers, DLQ_REPLAY_HEADER) === 'true';
+}
+
+function headerValue(
+  headers: Record<string, unknown> | undefined,
+  key: string,
+): string | undefined {
+  const raw = headers?.[key];
+  if (Buffer.isBuffer(raw)) return raw.toString('utf8');
+  if (typeof raw === 'string' && raw.length > 0) return raw;
+  return undefined;
 }

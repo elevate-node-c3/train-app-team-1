@@ -733,6 +733,34 @@ export class NotificationInboxRepository {
     return updated;
   }
 
+  async markTripCancelled(
+    tripId: string,
+    cancellationId?: string,
+    cancelledAt?: string,
+  ): Promise<void> {
+    await this.reminders.manager.query(
+      `INSERT INTO cancelled_trip (trip_id, cancellation_id, cancelled_at)
+       VALUES ($1, $2, COALESCE($3::timestamptz, now()))
+       ON CONFLICT (trip_id) DO NOTHING`,
+      [tripId, cancellationId ?? null, cancelledAt ?? null],
+    );
+  }
+
+  async hasCancelledTrip(tripIds: readonly string[]): Promise<boolean> {
+    const unique = [...new Set(tripIds.filter((id) => id.length > 0))];
+    if (unique.length === 0) return false;
+    const rows = unwrap<{ trip_id: string }>(
+      await this.reminders.manager.query(
+        `SELECT trip_id
+           FROM cancelled_trip
+          WHERE trip_id = ANY($1::text[])
+          LIMIT 1`,
+        [unique],
+      ),
+    );
+    return rows.length > 0;
+  }
+
   private remindersManager(ctx?: TransactionContext): EntityManager {
     return ctx ? entityManagerOf(ctx) : this.reminders.manager;
   }

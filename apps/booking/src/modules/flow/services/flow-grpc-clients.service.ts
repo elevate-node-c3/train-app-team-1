@@ -8,6 +8,8 @@ import type {
   CancelChargeRequest,
   CancelChargeResponse,
   GetHoldRequest,
+  GetRefundStatusRequest,
+  GetRefundStatusResponse,
   GetTripOperationalStateRequest,
   HoldSnapshot,
   QuoteBookingRequest,
@@ -106,6 +108,17 @@ export class FlowGrpcClientsService {
     return this.call(
       (metadata, deadline) =>
         this.payment.refundCharge(request, metadata, { deadline }),
+      correlationId,
+    );
+  }
+
+  getRefundStatus(
+    request: GetRefundStatusRequest,
+    correlationId?: string,
+  ): Promise<GetRefundStatusResponse> {
+    return this.call(
+      (metadata, deadline) =>
+        this.payment.getRefundStatus(request, metadata, { deadline }),
       correlationId,
     );
   }

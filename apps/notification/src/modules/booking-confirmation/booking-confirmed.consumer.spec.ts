@@ -256,4 +256,39 @@ describe('booking.confirmed delivery (BR-54)', () => {
     await deliver(true);
     expect(send).toHaveBeenCalledTimes(2);
   });
+
+  it('skips replayed booking.confirmed with trip_cancelled when a ticket trip is cancelled', async () => {
+    const inbox = {
+      hasCancelledTrip: vi.fn().mockResolvedValue(true),
+      seedRemindersForBooking: vi.fn(),
+    };
+    const outcomes = {
+      record: vi.fn(),
+      noteFailure: vi.fn(),
+    };
+    const recipients = {
+      recipientFor: vi.fn(),
+    };
+    const emails = {
+      send: vi.fn(),
+    };
+    const consumer = new BookingConfirmedConsumer(
+      recipients as never,
+      emails as never,
+      inbox as never,
+      outcomes as never,
+    );
+
+    const result = await consumer.handle(EVENT);
+
+    expect(inbox.hasCancelledTrip).toHaveBeenCalledWith(['trip-1']);
+    expect(result).toEqual({
+      status: 'skipped',
+      skipReason: 'trip_cancelled',
+    });
+    expect(recipients.recipientFor).not.toHaveBeenCalled();
+    expect(emails.send).not.toHaveBeenCalled();
+    expect(outcomes.record).not.toHaveBeenCalled();
+    expect(inbox.seedRemindersForBooking).not.toHaveBeenCalled();
+  });
 });

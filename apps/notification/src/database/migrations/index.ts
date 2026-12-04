@@ -8,6 +8,8 @@ import { Ta113ReminderDispatch1798000000007 } from './1798000000007-ta113-remind
 import { Ta113DeliveryFailures1798000000008 } from './1798000000008-ta113-delivery-failures.js';
 import { Ta113ReminderLegs1798000000009 } from './1798000000009-ta113-reminder-legs.js';
 import { Ta113ReminderCancellationTombstones1798000000010 } from './1798000000010-ta113-reminder-cancellation-tombstones.js';
+import { CreateNotificationDeadLetter1798000000011 } from './1798000000011-create-notification-dead-letter.js';
+import { CreateNotificationCancelledTrip1798100000012 } from './1798100000012-create-notification-cancelled-trip.js';
 
 /**
  * Explicit ordering. TypeORM also sorts by the class-name timestamp, but an
@@ -24,6 +26,8 @@ export const migrations = [
   Ta113DeliveryFailures1798000000008,
   Ta113ReminderLegs1798000000009,
   Ta113ReminderCancellationTombstones1798000000010,
+  CreateNotificationDeadLetter1798000000011,
+  CreateNotificationCancelledTrip1798100000012,
 ];
 
 export {
@@ -37,4 +41,6 @@ export {
   Ta113DeliveryFailures1798000000008,
   Ta113ReminderLegs1798000000009,
   Ta113ReminderCancellationTombstones1798000000010,
+  CreateNotificationDeadLetter1798000000011,
+  CreateNotificationCancelledTrip1798100000012,
 };

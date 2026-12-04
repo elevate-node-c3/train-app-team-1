@@ -41,6 +41,11 @@ export const EVENT_TYPES = {
   refundCompleted: 'payment.refund.completed',
   refundFailed: 'payment.refund.failed',
   tripCancellationNotified: 'notification.trip-cancellation.notified',
+  reconciliationDiscrepancyFound: 'payment.reconciliation.discrepancy-found',
+  reconciliationDiscrepancyRepaired:
+    'payment.reconciliation.discrepancy-repaired',
+  bookingSagaSwept: 'booking.saga.swept',
+  deadLetterReplayed: 'platform.dead-letter.replayed',
 } as const;
 
 export type EventTypeName = (typeof EVENT_TYPES)[keyof typeof EVENT_TYPES];

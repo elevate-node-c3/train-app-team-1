@@ -288,6 +288,12 @@ export class BookingDraftEntity {
   @Column({ name: 'saga_attempts', type: 'integer', default: 0 })
   sagaAttempts!: number;
 
+  @Column({ name: 'parked_at', type: 'timestamptz', nullable: true })
+  parkedAt!: Date | null;
+
+  @Column({ name: 'parked_reason', type: 'text', nullable: true })
+  parkedReason!: string | null;
+
   /** TA-108: the short reference printed on every ticket; set at issuance. */
   @Column({ name: 'booking_code', type: 'varchar', length: 8, nullable: true })
   bookingCode!: string | null;

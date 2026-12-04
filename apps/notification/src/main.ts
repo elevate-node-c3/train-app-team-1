@@ -3,6 +3,8 @@ import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { setupApp, validateEnv } from '@app/common';
 import { notificationEnvSchema } from './config/env.schema.js';
 import {
+  DEAD_LETTER_PACKAGE_NAME,
+  getDeadLetterProtoPath,
   getHealthProtoPath,
   getNotificationProtoPath,
   HEALTH_PACKAGE_NAME,
@@ -22,8 +24,16 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: [HEALTH_PACKAGE_NAME, NOTIFICATION_PACKAGE_NAME],
-      protoPath: [getHealthProtoPath(), getNotificationProtoPath()],
+      package: [
+        HEALTH_PACKAGE_NAME,
+        NOTIFICATION_PACKAGE_NAME,
+        DEAD_LETTER_PACKAGE_NAME,
+      ],
+      protoPath: [
+        getHealthProtoPath(),
+        getNotificationProtoPath(),
+        getDeadLetterProtoPath(),
+      ],
       url: `0.0.0.0:${grpcPort}`,
       loader: { enums: String, arrays: true },
     },

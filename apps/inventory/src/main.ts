@@ -2,6 +2,8 @@ import { NestFactory } from '@nestjs/core';
 import { MicroserviceOptions, Transport } from '@nestjs/microservices';
 import { setupApp, validateEnv } from '@app/common';
 import {
+  DEAD_LETTER_PACKAGE_NAME,
+  getDeadLetterProtoPath,
   getHealthProtoPath,
   getInventoryProtoPath,
   HEALTH_PACKAGE_NAME,
@@ -34,8 +36,16 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: [HEALTH_PACKAGE_NAME, INVENTORY_PACKAGE_NAME],
-      protoPath: [getHealthProtoPath(), getInventoryProtoPath()],
+      package: [
+        HEALTH_PACKAGE_NAME,
+        INVENTORY_PACKAGE_NAME,
+        DEAD_LETTER_PACKAGE_NAME,
+      ],
+      protoPath: [
+        getHealthProtoPath(),
+        getInventoryProtoPath(),
+        getDeadLetterProtoPath(),
+      ],
       url: `0.0.0.0:${grpcPort}`,
       // Match catalog and gateway: string enums and arrays for repeated fields.
       loader: { enums: String, arrays: true },

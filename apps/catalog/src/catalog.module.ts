@@ -7,7 +7,11 @@ import {
   MigrationModule,
 } from '@app/common';
 
-import { MessagingModule, OutboxModule } from '@app/messaging';
+import {
+  DeadLetterAdminModule,
+  MessagingModule,
+  OutboxModule,
+} from '@app/messaging';
 
 import { migrations } from './database/migrations/index.js';
 import { ServiceInfoController } from './service-info.controller.js';
@@ -40,6 +44,7 @@ import { OperationsModule } from './modules/operations/operations.module.js';
     InvalidationModule,
     OperationsModule,
     OutboxModule,
+    DeadLetterAdminModule.forService('catalog'),
   ],
   controllers: [ServiceInfoController],
 })

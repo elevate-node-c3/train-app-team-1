@@ -68,4 +68,42 @@ describe('BookingFlowWorker saga recovery', () => {
       'ALERT: booking booking was charged and is still refunding',
     );
   });
+
+  it('parks a stalled confirming/refunding draft at max attempts when sweeper hook is attached', async () => {
+    vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {});
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const sweeper = {
+      sweepScheduled: vi.fn().mockResolvedValue(null),
+      parkIfExhausted: vi.fn().mockResolvedValue(true),
+    };
+    const repository = {
+      expireAllDue: vi.fn().mockResolvedValue([]),
+      claimResumable: vi
+        .fn()
+        .mockResolvedValue([{ id: 'b-stuck', flowState: 'confirming' }]),
+      claimCompensable: vi.fn().mockResolvedValue([]),
+      findChargedWithoutOutcome: vi.fn().mockResolvedValue([]),
+      deferSaga: vi.fn().mockResolvedValue(12),
+      deferResume: vi.fn(),
+      deadLetterCompensation: vi.fn(),
+    };
+    const worker = new BookingFlowWorker(
+      repository as never,
+      {} as never,
+      { run: vi.fn().mockRejectedValue(new Error('inventory down')) } as never,
+      sweeper as never,
+    );
+
+    await worker.scan();
+
+    expect(sweeper.parkIfExhausted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'b-stuck',
+        flowState: 'confirming',
+        attempts: 12,
+        reason: 'inventory down',
+      }),
+    );
+    expect(sweeper.sweepScheduled).toHaveBeenCalledTimes(1);
+  });
 });

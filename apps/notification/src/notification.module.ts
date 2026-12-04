@@ -5,7 +5,7 @@ import {
   MigrationModule,
   createTypeOrmAsyncOptions,
 } from '@app/common';
-import { MessagingModule } from '@app/messaging';
+import { DeadLetterAdminModule, MessagingModule } from '@app/messaging';
 import { migrations } from './database/migrations/index.js';
 import { VerificationEmailsModule } from './modules/verification-emails/verification-emails.module.js';
 import { ProfileCompletedModule } from './modules/profile-completed/profile-completed.module.js';
@@ -22,6 +22,7 @@ import { ServiceInfoController } from './service-info.controller.js';
     ),
     CommonModule,
     MessagingModule,
+    DeadLetterAdminModule.forService('notification'),
     MigrationModule,
     VerificationEmailsModule,
     ProfileCompletedModule,

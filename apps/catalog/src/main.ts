@@ -4,7 +4,9 @@ import { Logger } from 'nestjs-pino';
 import { commonEnvSchema, setupApp, validateEnv } from '@app/common';
 import {
   CATALOG_PACKAGE_NAME,
+  DEAD_LETTER_PACKAGE_NAME,
   getCatalogProtoPath,
+  getDeadLetterProtoPath,
   getHealthProtoPath,
   HEALTH_PACKAGE_NAME,
 } from '@app/contracts';
@@ -21,8 +23,16 @@ async function bootstrap() {
   app.connectMicroservice<MicroserviceOptions>({
     transport: Transport.GRPC,
     options: {
-      package: [HEALTH_PACKAGE_NAME, CATALOG_PACKAGE_NAME],
-      protoPath: [getHealthProtoPath(), getCatalogProtoPath()],
+      package: [
+        HEALTH_PACKAGE_NAME,
+        CATALOG_PACKAGE_NAME,
+        DEAD_LETTER_PACKAGE_NAME,
+      ],
+      protoPath: [
+        getHealthProtoPath(),
+        getCatalogProtoPath(),
+        getDeadLetterProtoPath(),
+      ],
       url: `0.0.0.0:${grpcPort}`,
       // Match the gateway's enum and repeated-field shapes; omit scalar defaults.
       loader: { enums: String, arrays: true },

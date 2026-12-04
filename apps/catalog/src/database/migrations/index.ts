@@ -12,6 +12,7 @@ import { CreateOperationsAudit1793300000007 } from './1793300000007-create-opera
 import { CreateOperationsRequest1793300000008 } from './1793300000008-create-operations-request.js';
 import { AddStationAuditTimestamps1794525266218 } from './1794525266218-add-station-audit-timestamps.js';
 import { TripCancellationAndDelays1798000000001 } from './1798000000001-trip-cancellation-and-delays.js';
+import { CreateCatalogDeadLetter1798100000001 } from './1798100000001-create-catalog-dead-letter.js';
 
 // Keep migration timestamps unique; TypeORM keys migrations by name.
 export const migrations: (new () => MigrationInterface)[] = [
@@ -27,4 +28,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   CreateOperationsRequest1793300000008,
   AddStationAuditTimestamps1794525266218,
   TripCancellationAndDelays1798000000001,
+  CreateCatalogDeadLetter1798100000001,
 ];

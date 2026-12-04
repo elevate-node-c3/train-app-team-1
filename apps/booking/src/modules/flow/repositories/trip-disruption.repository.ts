@@ -6,6 +6,7 @@ import {
   type BookingAffectedByDelayPayloadV1,
   type BookingTripCancellationProgress,
   type DelayedTicketSummaryV1,
+  type ParkedSagaSummary,
   type TripCancellationBookingVoidedPayloadV1,
   type TripCancellationNotifiedPayloadV1,
   type TripCancelledPayloadV1,
@@ -15,6 +16,11 @@ import {
 } from '@app/contracts';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
+
+import {
+  OPS2_AWAITING_REFUNDS_OVERDUE_SECONDS,
+  OPS2_DISCOVERING_OVERDUE_SECONDS,
+} from '../../../config/saga-sweeper.settings.js';
 
 import { TicketEntity } from '../entities/ticket.entity.js';
 import { isIssued, type IssuedTicket } from '../../tickets/ticket-view.js';
@@ -39,6 +45,10 @@ export type TripCancellationRunRow = {
   total_affected_bookings: number | null;
   seats_closed: boolean;
   finished_at: Date | null;
+  sweep_attempts?: number;
+  last_sweep_error?: string | null;
+  parked_at?: Date | null;
+  parked_reason?: string | null;
 };
 
 @Injectable()
@@ -129,7 +139,8 @@ export class TripDisruptionRepository {
         `WITH next_run AS (
            SELECT cancellation_id
              FROM trip_cancellation_run
-            WHERE status IN ('discovering', 'voiding')
+            WHERE parked_at IS NULL
+              AND status IN ('discovering', 'voiding')
               AND (lease_until IS NULL OR lease_until < now())
               AND next_attempt_at <= now()
             ORDER BY next_attempt_at ASC
@@ -696,6 +707,125 @@ export class TripDisruptionRepository {
     )[0];
 
     return { run: updated, justFinished };
+  }
+
+  async findOverdueCancellationRuns(thresholds?: {
+    discoveringOverdueSeconds?: number;
+    awaitingRefundsOverdueSeconds?: number;
+  }): Promise<TripCancellationRunRow[]> {
+    const discoveringSec =
+      thresholds?.discoveringOverdueSeconds ?? OPS2_DISCOVERING_OVERDUE_SECONDS;
+    const awaitingRefundsSec =
+      thresholds?.awaitingRefundsOverdueSeconds ??
+      OPS2_AWAITING_REFUNDS_OVERDUE_SECONDS;
+
+    return unwrap<TripCancellationRunRow>(
+      await this.tickets.query(
+        `SELECT *
+           FROM trip_cancellation_run
+          WHERE parked_at IS NULL
+            AND (lease_until IS NULL OR lease_until < now())
+            AND (
+              (status IN ('discovering', 'voiding')
+                AND updated_at <= now() - ($1 || ' seconds')::interval)
+              OR (status = 'awaiting_refunds'
+                AND updated_at <= now() - ($2 || ' seconds')::interval)
+            )
+          ORDER BY updated_at ASC
+          LIMIT 25`,
+        [discoveringSec, awaitingRefundsSec],
+      ),
+    );
+  }
+
+  async recordSweepFailureAndMaybePark(
+    cancellationId: string,
+    maxAttempts: number,
+    error: string,
+  ): Promise<{
+    parked: boolean;
+    attempts: number;
+    status: string;
+  } | null> {
+    const rows = unwrap<{
+      parked: boolean;
+      attempts: number;
+      status: string;
+    }>(
+      await this.tickets.query(
+        `UPDATE trip_cancellation_run
+            SET sweep_attempts = sweep_attempts + 1,
+                last_sweep_error = $3,
+                parked_at = CASE
+                  WHEN sweep_attempts + 1 >= $2 THEN COALESCE(parked_at, now())
+                  ELSE parked_at
+                END,
+                parked_reason = CASE
+                  WHEN sweep_attempts + 1 >= $2 THEN $3
+                  ELSE parked_reason
+                END,
+                lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = now()
+          WHERE cancellation_id = $1
+            AND parked_at IS NULL
+         RETURNING (parked_at IS NOT NULL) AS parked,
+                   sweep_attempts AS attempts,
+                   status`,
+        [cancellationId, maxAttempts, error],
+      ),
+    );
+    return rows[0] ?? null;
+  }
+
+  async unparkCancellationRun(cancellationId: string): Promise<{
+    cancellationId: string;
+    status: string;
+    parkedReason: string | null;
+  } | null> {
+    const rows = unwrap<{
+      cancellationId: string;
+      status: string;
+      parkedReason: string | null;
+    }>(
+      await this.tickets.query(
+        `UPDATE trip_cancellation_run
+            SET parked_at = NULL,
+                parked_reason = NULL,
+                sweep_attempts = 0,
+                next_attempt_at = now(),
+                lease_owner = NULL,
+                lease_until = NULL,
+                updated_at = now()
+          WHERE cancellation_id = $1
+            AND parked_at IS NOT NULL
+         RETURNING cancellation_id AS "cancellationId",
+                   status,
+                   parked_reason AS "parkedReason"`,
+        [cancellationId],
+      ),
+    );
+    return rows[0] ?? null;
+  }
+
+  async listParkedCancellationRuns(limit = 100): Promise<ParkedSagaSummary[]> {
+    return unwrap<ParkedSagaSummary>(
+      await this.tickets.query(
+        `SELECT 'trip_cancellation_run' AS "targetType",
+                cancellation_id AS "targetId",
+                status AS "flowState",
+                status AS "sagaStep",
+                sweep_attempts::int AS attempts,
+                to_char(parked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "parkedAt",
+                COALESCE(parked_reason, '') AS "parkedReason",
+                '' AS "accountId"
+           FROM trip_cancellation_run
+          WHERE parked_at IS NOT NULL
+          ORDER BY parked_at DESC
+          LIMIT $1`,
+        [limit],
+      ),
+    );
   }
 }
 

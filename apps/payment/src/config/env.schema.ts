@@ -4,6 +4,19 @@ import { commonEnvSchema } from '@app/common/config/env.schema.js';
 export const paymentEnvSchema = commonEnvSchema
   .keys({
     PAYMENT_RECOVERY_ENABLED: Joi.string().valid('true', 'false').optional(),
+    BOOKING_GRPC_URL: Joi.string().optional(),
+    RECONCILE_ENABLED: Joi.string().valid('true', 'false').optional(),
+    RECONCILE_RECENT_INTERVAL_MS: Joi.number().integer().positive().optional(),
+    RECONCILE_RECENT_WINDOW_SECONDS: Joi.number()
+      .integer()
+      .positive()
+      .optional(),
+    RECONCILE_DAILY_INTERVAL_MS: Joi.number().integer().positive().optional(),
+    RECONCILE_DAILY_WINDOW_SECONDS: Joi.number()
+      .integer()
+      .positive()
+      .optional(),
+    RECONCILE_GRACE_SECONDS: Joi.number().integer().positive().optional(),
     STRIPE_SECRET_KEY: Joi.string()
       .pattern(/^sk_(test|live)_[a-zA-Z0-9]+$/)
       .required()
