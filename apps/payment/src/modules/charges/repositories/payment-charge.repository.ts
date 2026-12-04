@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
+import { randomUUID } from 'node:crypto';
 import { In, IsNull, Repository } from 'typeorm';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
@@ -313,4 +314,94 @@ export class PaymentChargeRepository {
     );
     return (result.affected ?? 0) > 0;
   }
+
+  async listForReconciliation(input: {
+    intentIds: readonly string[];
+    bookingReferences: readonly string[];
+  }): Promise<Charge[]> {
+    const intentIds = [...new Set(input.intentIds.filter(Boolean))];
+    const bookingReferences = [
+      ...new Set(input.bookingReferences.filter((id) => UUID_RE.test(id))),
+    ];
+    if (intentIds.length === 0 && bookingReferences.length === 0) {
+      return [];
+    }
+    const qb = this.charges.createQueryBuilder('charge');
+    if (intentIds.length > 0 && bookingReferences.length > 0) {
+      qb.where('charge.stripe_payment_intent_id IN (:...intentIds)', {
+        intentIds,
+      }).orWhere('charge.booking_reference IN (:...bookingReferences)', {
+        bookingReferences,
+      });
+    } else if (intentIds.length > 0) {
+      qb.where('charge.stripe_payment_intent_id IN (:...intentIds)', {
+        intentIds,
+      });
+    } else {
+      qb.where('charge.booking_reference IN (:...bookingReferences)', {
+        bookingReferences,
+      });
+    }
+    return (await qb.getMany()) as unknown as Charge[];
+  }
+
+  async ensureSucceededFromReconciliation(
+    input: {
+      bookingReference: string;
+      stripePaymentIntentId: string;
+      amountPiastres: number;
+      currency: string;
+    },
+    ctx: TransactionContext,
+  ): Promise<Charge> {
+    const em = entityManagerOf(ctx).getRepository(PaymentChargeEntity);
+    let existing =
+      (await em.findOne({
+        where: { stripePaymentIntentId: input.stripePaymentIntentId },
+        lock: { mode: 'pessimistic_write' },
+      })) ??
+      (await em.findOne({
+        where: { bookingReference: input.bookingReference },
+        lock: { mode: 'pessimistic_write' },
+      }));
+
+    if (existing) {
+      await em.update(
+        { id: existing.id },
+        {
+          stripePaymentIntentId:
+            existing.stripePaymentIntentId ?? input.stripePaymentIntentId,
+          status: existing.status === 'refunded' ? 'refunded' : 'succeeded',
+        },
+      );
+      return (await em.findOneByOrFail({
+        id: existing.id,
+      })) as unknown as Charge;
+    }
+
+    const id = randomUUID();
+    await em
+      .createQueryBuilder()
+      .insert()
+      .into(PaymentChargeEntity)
+      .values({
+        id,
+        bookingReference: input.bookingReference,
+        idempotencyKey: `booking:${input.bookingReference}:charge`,
+        amountPiastres: input.amountPiastres,
+        currency: input.currency.toUpperCase(),
+        status: 'succeeded',
+        stripePaymentIntentId: input.stripePaymentIntentId,
+      })
+      .orIgnore()
+      .execute();
+
+    existing = await em.findOneOrFail({
+      where: { bookingReference: input.bookingReference },
+    });
+    return existing as unknown as Charge;
+  }
 }
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

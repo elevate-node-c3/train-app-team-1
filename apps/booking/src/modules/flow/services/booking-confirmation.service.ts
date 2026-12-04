@@ -312,8 +312,8 @@ export class BookingConfirmationService {
   private async pollPendingRefund(draft: BookingDraftEntity): Promise<void> {
     const status = await this.clients.getRefundStatus(
       {
-        bookingReference: draft.id,
-        refundId: draft.refundReference ?? '',
+        refundId: draft.refundReference || undefined,
+        requestKey: `booking:${draft.id}:refund`,
       },
       draft.correlationId ?? draft.id,
     );

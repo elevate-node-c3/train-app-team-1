@@ -413,6 +413,52 @@ export class StripeService {
     return { data: result.data, hasMore: result.has_more };
   }
 
+  async listPaymentIntentsWindow(input: {
+    createdGte: number;
+    createdLte: number;
+    startingAfter?: string;
+    limit?: number;
+  }): Promise<{ data: Stripe.PaymentIntent[]; hasMore: boolean }> {
+    const result = await this.executeWithBreaker(async () => {
+      return await this.stripeClient.paymentIntents.list({
+        created: { gte: input.createdGte, lte: input.createdLte },
+        limit: input.limit ?? 100,
+        ...(input.startingAfter ? { starting_after: input.startingAfter } : {}),
+      });
+    });
+    return { data: result.data, hasMore: result.has_more };
+  }
+
+  async listRefundsWindow(input: {
+    createdGte: number;
+    createdLte: number;
+    startingAfter?: string;
+    limit?: number;
+  }): Promise<{ data: Stripe.Refund[]; hasMore: boolean }> {
+    const result = await this.executeWithBreaker(async () => {
+      return await this.stripeClient.refunds.list({
+        created: { gte: input.createdGte, lte: input.createdLte },
+        limit: input.limit ?? 100,
+        ...(input.startingAfter ? { starting_after: input.startingAfter } : {}),
+      });
+    });
+    return { data: result.data, hasMore: result.has_more };
+  }
+
+  async listRefundsByPaymentIntent(
+    paymentIntentId: string,
+    startingAfter?: string,
+  ): Promise<{ data: Stripe.Refund[]; hasMore: boolean }> {
+    const result = await this.executeWithBreaker(async () => {
+      return await this.stripeClient.refunds.list({
+        payment_intent: paymentIntentId,
+        limit: 100,
+        ...(startingAfter ? { starting_after: startingAfter } : {}),
+      });
+    });
+    return { data: result.data, hasMore: result.has_more };
+  }
+
   async createRefund(input: {
     paymentIntentId: string;
     amountPiastres: number;
