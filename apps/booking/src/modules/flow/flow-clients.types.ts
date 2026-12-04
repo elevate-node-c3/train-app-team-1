@@ -2,6 +2,8 @@ import type {
   CancelChargeRequest,
   CancelChargeResponse,
   GetHoldRequest,
+  GetRefundStatusRequest,
+  GetRefundStatusResponse,
   GetTripOperationalStateRequest,
   HoldSnapshot,
   QuoteBookingRequest,
@@ -55,6 +57,11 @@ export interface PaymentFlowClient {
     metadata?: unknown,
     options?: { deadline: number },
   ): Observable<RefundChargeResponse>;
+  getRefundStatus(
+    request: GetRefundStatusRequest,
+    metadata?: unknown,
+    options?: { deadline: number },
+  ): Observable<GetRefundStatusResponse>;
 }
 
 export interface InventoryFlowClient {

@@ -33,10 +33,13 @@ import {
 } from '../draft/booking-draft.module.js';
 import { BookingDraftModule } from '../draft/booking-draft.module.js';
 import { BookingDraftEntity } from '../draft/entities/booking-draft.entity.js';
+import { SagaSweepAuditEntity } from './entities/saga-sweep-audit.entity.js';
 import { TicketEntity } from './entities/ticket.entity.js';
 import { BookingFlowGrpcController } from './controllers/booking-flow.grpc.controller.js';
 import { BookingFlowRepository } from './repositories/booking-flow.repository.js';
 import { BookingConfirmationService } from './services/booking-confirmation.service.js';
+import { BookingReconciliationService } from './services/booking-reconciliation.service.js';
+import { BookingSagaSweeperService } from './services/booking-saga-sweeper.service.js';
 import { TicketCancellationRepository } from './services/ticket-cancellation.repository.js';
 import { TicketCancellationService } from './services/ticket-cancellation.service.js';
 import { TicketIssuerService } from './services/ticket-issuer.service.js';
@@ -87,7 +90,11 @@ export function paymentGrpcUrl(): string {
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([BookingDraftEntity, TicketEntity]),
+    TypeOrmModule.forFeature([
+      BookingDraftEntity,
+      TicketEntity,
+      SagaSweepAuditEntity,
+    ]),
     MessagingModule,
     OutboxModule,
     BookingDraftModule,
@@ -135,6 +142,8 @@ export function paymentGrpcUrl(): string {
     BookingFlowRepository,
     BookingFlowService,
     BookingConfirmationService,
+    BookingReconciliationService,
+    BookingSagaSweeperService,
     TicketCancellationRepository,
     TicketCancellationService,
     TicketIssuerService,

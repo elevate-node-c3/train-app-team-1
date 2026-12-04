@@ -9,7 +9,20 @@ import type {
 } from '@app/contracts';
 import { entityManagerOf } from '@app/common/persistence/typeorm-unit-of-work.js';
 import type { TransactionContext } from '@app/common/persistence/unit-of-work.port.js';
+import type {
+  BookingReconciliationRecord,
+  ParkedSagaSummary,
+  SagaSweepAuditEntry,
+} from '@app/contracts';
 
+import {
+  SAGA_AWAITING_PAYMENT_MARGIN_SECONDS,
+  SAGA_CONFIRMING_OVERDUE_SECONDS,
+  SAGA_PRE_PAYMENT_OVERDUE_SECONDS,
+  SAGA_REFUND_PENDING_OVERDUE_SECONDS,
+  SAGA_REFUNDING_OVERDUE_SECONDS,
+  SAGA_SWEEP_LOCK_ID,
+} from '../../../config/saga-sweeper.settings.js';
 import {
   BookingDraftEntity,
   type BookingFlowState,
@@ -23,6 +36,18 @@ import type { BookingPrice } from '../booking-total.js';
 export type LeasedFlow = {
   id: string;
   flowState: BookingFlowState;
+};
+
+export type OverdueBookingFlowRow = {
+  id: string;
+  flowState: BookingFlowState;
+  sagaStep: string | null;
+  compensationStatus: string;
+  paymentSucceededAt: Date | null;
+  sagaAttempts: number;
+  resumeAttempts: number;
+  compensationAttempts: number;
+  compensationLastError: string | null;
 };
 
 /** Flows that still hold, or are about to hold, their seats. */
@@ -458,6 +483,68 @@ export class BookingFlowRepository {
     return (result.affected ?? 0) > 0;
   }
 
+  /** Reconciles an unrecorded charge discovered on Stripe; accepts all pre-confirm flow states. */
+  async reconcileBeginConfirming(input: {
+    bookingReference: string;
+    paymentEventId: string;
+    paymentReference: string;
+    amountPiastres: number;
+    currency: string;
+  }): Promise<boolean> {
+    if (input.currency !== 'EGP') return false;
+    const tripCancelledPredicate = `EXISTS (
+      SELECT 1 FROM cancelled_trip ct
+      WHERE EXISTS (
+        SELECT 1
+          FROM jsonb_array_elements(COALESCE(booking_draft.hold_intent->'legs', '[]'::jsonb)) AS leg
+         WHERE (leg->>'tripId')::uuid = ct.trip_id
+      )
+    )`;
+    const result = await this.drafts
+      .createQueryBuilder()
+      .update(BookingDraftEntity)
+      .set({
+        flowState: () =>
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'refunding' ELSE 'confirming' END`,
+        paymentSucceededAt: () => 'now()',
+        paymentEventId: input.paymentEventId,
+        paymentReference: input.paymentReference,
+        paymentClientSecret: null,
+        chargeCancelled: false,
+        holdReleased: false,
+        parkedAt: null,
+        parkedReason: null,
+        sagaStep: () =>
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'refunding' ELSE 'payment_recorded' END`,
+        settlementOutcome: () =>
+          `CASE WHEN flow_state = 'abandoned' OR ${tripCancelledPredicate} THEN 'no_seats' ELSE NULL END`,
+        cancellationReasonKey: () =>
+          `CASE WHEN ${tripCancelledPredicate} THEN 'REASON_TRIP_CANCELLED_BY_ENR' ELSE cancellation_reason_key END`,
+        sagaAttempts: 0,
+        resumeNextAttemptAt: () => 'now()',
+        compensationStatus: 'none',
+        compensationNextAttemptAt: null,
+        updatedAt: () => 'now()',
+      })
+      .where('id = :id', { id: input.bookingReference })
+      .andWhere(
+        "flow_state IN ('quote_pending', 'price_locked', 'hold_pending', 'awaiting_payment', 'seats_held', 'payment_starting', 'expired', 'abandoned')",
+      )
+      .andWhere('payment_succeeded_at IS NULL')
+      .andWhere('hold_intent IS NOT NULL')
+      .andWhere('passenger_snapshot IS NOT NULL')
+      .andWhere('NOT charge_cancelled')
+      .andWhere('total_piastres = :amount', { amount: input.amountPiastres })
+      .andWhere(
+        '(payment_reference IS NULL OR payment_reference = :reference)',
+        {
+          reference: input.paymentReference,
+        },
+      )
+      .execute();
+    return (result.affected ?? 0) > 0;
+  }
+
   /** Records inventory's decision before anything is issued from it. */
   async recordSettlement(
     id: string,
@@ -558,7 +645,8 @@ export class BookingFlowRepository {
       .set({
         sagaStep: 'refund_pending',
         refundReference: refundId,
-        resumeNextAttemptAt: null,
+        resumeNextAttemptAt: () =>
+          `now() + interval '${SAGA_REFUND_PENDING_OVERDUE_SECONDS} seconds'`,
         sagaAttempts: 0,
         updatedAt: () => 'now()',
       })
@@ -645,24 +733,45 @@ export class BookingFlowRepository {
     );
   }
 
-  /** Expires every flow whose hold has run out, for the sweep. */
-  async expireAllDue(): Promise<string[]> {
-    const result = await this.drafts
-      .createQueryBuilder()
-      .update(BookingDraftEntity)
-      .set({
-        flowState: 'expired',
-        compensationStatus: 'pending',
-        compensationNextAttemptAt: () => 'now()',
-        resumeNextAttemptAt: null,
-        paymentClientSecret: null,
-        updatedAt: () => 'now()',
-      })
-      .where('flow_state IN (:...states)', { states: HELD_STATES })
-      .andWhere('expires_at <= now()')
-      .returning('id')
-      .execute();
-    return idsOf(result.raw);
+  /** Expires every flow whose hold has run out, leaving awaiting_payment the safety margin. */
+  async expireAllDue(
+    awaitingPaymentMarginSeconds: number = SAGA_AWAITING_PAYMENT_MARGIN_SECONDS,
+  ): Promise<string[]> {
+    const rows = await this.expireOverdueFlows(awaitingPaymentMarginSeconds);
+    return rows.map((row) => row.id);
+  }
+
+  async expireOverdueFlows(
+    awaitingPaymentMarginSeconds: number = SAGA_AWAITING_PAYMENT_MARGIN_SECONDS,
+  ): Promise<Array<{ id: string; flowStateBefore: BookingFlowState }>> {
+    const rawResult = await this.drafts.query(
+      `WITH target AS (
+         SELECT id, flow_state AS flow_state_before
+           FROM booking_draft
+          WHERE parked_at IS NULL
+            AND payment_succeeded_at IS NULL
+            AND (
+              (flow_state IN ('seats_held', 'payment_starting') AND expires_at <= now())
+              OR (flow_state = 'awaiting_payment' AND expires_at <= now() - ($1 || ' seconds')::interval)
+            )
+          FOR UPDATE SKIP LOCKED
+       )
+       UPDATE booking_draft draft
+          SET flow_state = 'expired',
+              compensation_status = 'pending',
+              compensation_next_attempt_at = now(),
+              resume_next_attempt_at = NULL,
+              payment_client_secret = NULL,
+              updated_at = now()
+         FROM target
+        WHERE draft.id = target.id
+       RETURNING draft.id AS "id", target.flow_state_before AS "flowStateBefore"`,
+      [awaitingPaymentMarginSeconds],
+    );
+    return unwrapQueryResult<{
+      id: string;
+      flowStateBefore: BookingFlowState;
+    }>(rawResult);
   }
 
   /** Expires the flows holding a hold inventory says is gone. */
@@ -814,7 +923,8 @@ export class BookingFlowRepository {
     const rawResult = await this.drafts.query(
       `WITH due AS (
          SELECT id FROM booking_draft
-          WHERE flow_state IN ('quote_pending', 'price_locked', 'hold_pending',
+          WHERE parked_at IS NULL
+            AND flow_state IN ('quote_pending', 'price_locked', 'hold_pending',
                                'payment_starting', 'confirming', 'refunding')
             AND resume_next_attempt_at <= now()
             AND (lease_until IS NULL OR lease_until < now())
@@ -837,7 +947,8 @@ export class BookingFlowRepository {
     const rawResult = await this.drafts.query(
       `WITH due AS (
          SELECT id FROM booking_draft
-           WHERE compensation_status = 'pending'
+           WHERE parked_at IS NULL
+             AND compensation_status = 'pending'
              AND payment_succeeded_at IS NULL
             AND compensation_next_attempt_at <= now()
             AND (lease_until IS NULL OR lease_until < now())
@@ -872,20 +983,19 @@ export class BookingFlowRepository {
     id: string,
     workerId: string,
     error: string,
-  ): Promise<void> {
-    await this.drafts
-      .createQueryBuilder()
-      .update(BookingDraftEntity)
-      .set({
-        resumeNextAttemptAt: () => "now() + interval '3 seconds'",
-        leaseUntil: null,
-        leaseOwner: null,
-        compensationLastError: error,
-        updatedAt: () => 'now()',
-      })
-      .where('id = :id', { id })
-      .andWhere('lease_owner = :workerId', { workerId })
-      .execute();
+  ): Promise<number | null> {
+    const result = await this.drafts.query(
+      `UPDATE booking_draft
+          SET resume_next_attempt_at = now() + interval '3 seconds',
+              lease_until = NULL,
+              lease_owner = NULL,
+              compensation_last_error = $3,
+              updated_at = now()
+        WHERE id = $1 AND lease_owner = $2
+        RETURNING resume_attempts AS attempts`,
+      [id, workerId, error],
+    );
+    return unwrapQueryResult<{ attempts: number }>(result)[0]?.attempts ?? null;
   }
 
   async deferSaga(
@@ -921,6 +1031,304 @@ export class BookingFlowRepository {
              updated_at = now()`,
       [id, attempts, error],
     );
+  }
+
+  async withSweepAdvisoryLock<T>(
+    fn: () => Promise<T>,
+  ): Promise<{ acquired: true; value: T } | { acquired: false }> {
+    const runner = this.drafts.manager.connection.createQueryRunner();
+    await runner.connect();
+    try {
+      const lockRows = unwrapQueryResult<{ pg_try_advisory_lock: boolean }>(
+        await runner.query('SELECT pg_try_advisory_lock($1)', [
+          SAGA_SWEEP_LOCK_ID,
+        ]),
+      );
+      if (!lockRows[0]?.pg_try_advisory_lock) {
+        return { acquired: false };
+      }
+      try {
+        return { acquired: true, value: await fn() };
+      } finally {
+        await runner
+          .query('SELECT pg_advisory_unlock($1)', [SAGA_SWEEP_LOCK_ID])
+          .catch(() => undefined);
+      }
+    } finally {
+      await runner.release();
+    }
+  }
+
+  async findOverdueActiveFlows(thresholds?: {
+    prePaymentOverdueSeconds?: number;
+    awaitingPaymentMarginSeconds?: number;
+    confirmingOverdueSeconds?: number;
+    refundingOverdueSeconds?: number;
+    refundPendingOverdueSeconds?: number;
+  }): Promise<OverdueBookingFlowRow[]> {
+    const prePayment =
+      thresholds?.prePaymentOverdueSeconds ?? SAGA_PRE_PAYMENT_OVERDUE_SECONDS;
+    const awaitingMargin =
+      thresholds?.awaitingPaymentMarginSeconds ??
+      SAGA_AWAITING_PAYMENT_MARGIN_SECONDS;
+    const confirming =
+      thresholds?.confirmingOverdueSeconds ?? SAGA_CONFIRMING_OVERDUE_SECONDS;
+    const refunding =
+      thresholds?.refundingOverdueSeconds ?? SAGA_REFUNDING_OVERDUE_SECONDS;
+    const refundPending =
+      thresholds?.refundPendingOverdueSeconds ??
+      SAGA_REFUND_PENDING_OVERDUE_SECONDS;
+
+    const rawResult = await this.drafts.query(
+      `SELECT id,
+              flow_state AS "flowState",
+              saga_step AS "sagaStep",
+              compensation_status AS "compensationStatus",
+              payment_succeeded_at AS "paymentSucceededAt",
+              saga_attempts AS "sagaAttempts",
+              resume_attempts AS "resumeAttempts",
+              compensation_attempts AS "compensationAttempts",
+              compensation_last_error AS "compensationLastError"
+         FROM booking_draft
+        WHERE parked_at IS NULL
+          AND (lease_until IS NULL OR lease_until < now())
+          AND (
+            (flow_state IN ('quote_pending', 'price_locked', 'hold_pending', 'payment_starting')
+              AND updated_at <= now() - ($1 || ' seconds')::interval)
+            OR (flow_state = 'awaiting_payment'
+              AND (
+                (expires_at IS NOT NULL AND expires_at <= now() - ($2 || ' seconds')::interval)
+                OR (expires_at IS NULL AND updated_at <= now() - ($1 || ' seconds')::interval)
+              ))
+            OR (flow_state = 'confirming'
+              AND updated_at <= now() - ($3 || ' seconds')::interval)
+            OR (flow_state = 'refunding'
+              AND COALESCE(saga_step, 'refunding') = 'refunding'
+              AND updated_at <= now() - ($4 || ' seconds')::interval)
+            OR (flow_state = 'refunding'
+              AND saga_step = 'refund_pending'
+              AND updated_at <= now() - ($5 || ' seconds')::interval)
+            OR (flow_state IN ('expired', 'abandoned', 'failed')
+              AND payment_succeeded_at IS NULL
+              AND compensation_status = 'pending'
+              AND updated_at <= now() - ($1 || ' seconds')::interval)
+          )
+        ORDER BY updated_at ASC
+        LIMIT 50`,
+      [prePayment, awaitingMargin, confirming, refunding, refundPending],
+    );
+    return unwrapQueryResult<OverdueBookingFlowRow>(rawResult);
+  }
+
+  async parkBookingDraft(id: string, reason: string): Promise<boolean> {
+    const rawResult = await this.drafts.query(
+      `UPDATE booking_draft
+          SET parked_at = now(),
+              parked_reason = $2,
+              lease_owner = NULL,
+              lease_until = NULL,
+              updated_at = now()
+        WHERE id = $1
+          AND parked_at IS NULL
+       RETURNING id`,
+      [id, reason],
+    );
+    return unwrapQueryResult<{ id: string }>(rawResult).length > 0;
+  }
+
+  async unparkBookingDraft(id: string): Promise<{
+    id: string;
+    flowState: BookingFlowState;
+    sagaStep: string | null;
+    parkedReason: string | null;
+  } | null> {
+    const rawResult = await this.drafts.query(
+      `UPDATE booking_draft
+          SET parked_at = NULL,
+              parked_reason = NULL,
+              saga_attempts = 0,
+              resume_attempts = 0,
+              compensation_attempts = 0,
+              resume_next_attempt_at = CASE
+                WHEN flow_state IN ('quote_pending', 'price_locked', 'hold_pending',
+                                    'payment_starting', 'confirming', 'refunding')
+                  THEN now()
+                ELSE resume_next_attempt_at
+              END,
+              compensation_next_attempt_at = CASE
+                WHEN compensation_status = 'pending' THEN now()
+                ELSE compensation_next_attempt_at
+              END,
+              lease_owner = NULL,
+              lease_until = NULL,
+              updated_at = now()
+        WHERE id = $1
+          AND parked_at IS NOT NULL
+       RETURNING id,
+                 flow_state AS "flowState",
+                 saga_step AS "sagaStep",
+                 parked_reason AS "parkedReason"`,
+      [id],
+    );
+    return (
+      unwrapQueryResult<{
+        id: string;
+        flowState: BookingFlowState;
+        sagaStep: string | null;
+        parkedReason: string | null;
+      }>(rawResult)[0] ?? null
+    );
+  }
+
+  async listParkedBookingDrafts(limit = 100): Promise<ParkedSagaSummary[]> {
+    const rawResult = await this.drafts.query(
+      `SELECT 'booking_draft' AS "targetType",
+              id AS "targetId",
+              flow_state AS "flowState",
+              COALESCE(saga_step, '') AS "sagaStep",
+              GREATEST(saga_attempts, resume_attempts, compensation_attempts)::int AS attempts,
+              to_char(parked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "parkedAt",
+              COALESCE(parked_reason, '') AS "parkedReason",
+              user_id AS "accountId"
+         FROM booking_draft
+        WHERE parked_at IS NOT NULL
+        ORDER BY parked_at DESC
+        LIMIT $1`,
+      [limit],
+    );
+    return unwrapQueryResult<ParkedSagaSummary>(rawResult);
+  }
+
+  async recordSweepAudit(
+    ctx: TransactionContext,
+    entry: {
+      id: string;
+      sweepRunId: string;
+      targetType: 'booking_draft' | 'trip_cancellation_run';
+      targetId: string;
+      flowStateBefore: string;
+      sagaStepBefore: string | null;
+      flowStateAfter: string;
+      sagaStepAfter: string | null;
+      action: 'resumed' | 'compensated' | 'parked' | 'unparked';
+      reason: string;
+      attempts: number;
+      actorType: 'job' | 'operator';
+      actorAccountId: string | null;
+      correlationId: string;
+      occurredAt: Date;
+    },
+  ): Promise<void> {
+    await entityManagerOf(ctx).query(
+      `INSERT INTO saga_sweep_audit (
+         id, sweep_run_id, target_type, target_id,
+         flow_state_before, saga_step_before, flow_state_after, saga_step_after,
+         action, reason, attempts, actor_type, actor_account_id, correlation_id, occurred_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+      [
+        entry.id,
+        entry.sweepRunId,
+        entry.targetType,
+        entry.targetId,
+        entry.flowStateBefore,
+        entry.sagaStepBefore,
+        entry.flowStateAfter,
+        entry.sagaStepAfter,
+        entry.action,
+        entry.reason,
+        entry.attempts,
+        entry.actorType,
+        entry.actorAccountId,
+        entry.correlationId,
+        entry.occurredAt,
+      ],
+    );
+  }
+
+  async listSweepAudit(filter: {
+    fromIso?: string;
+    toIso?: string;
+    action?: string;
+    actorType?: string;
+    limit?: number;
+  }): Promise<SagaSweepAuditEntry[]> {
+    const rawResult = await this.drafts.query(
+      `SELECT id,
+              sweep_run_id AS "sweepRunId",
+              target_type AS "targetType",
+              target_id AS "targetId",
+              flow_state_before AS "flowStateBefore",
+              COALESCE(saga_step_before, '') AS "sagaStepBefore",
+              flow_state_after AS "flowStateAfter",
+              COALESCE(saga_step_after, '') AS "sagaStepAfter",
+              action,
+              reason,
+              attempts::int AS attempts,
+              actor_type AS "actorType",
+              COALESCE(actor_account_id, '') AS "actorAccountId",
+              correlation_id AS "correlationId",
+              to_char(occurred_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "occurredAt"
+         FROM saga_sweep_audit
+        WHERE ($1::timestamptz IS NULL OR occurred_at >= $1)
+          AND ($2::timestamptz IS NULL OR occurred_at <= $2)
+          AND ($3::text IS NULL OR action = $3)
+          AND ($4::text IS NULL OR actor_type = $4)
+        ORDER BY occurred_at DESC, id DESC
+        LIMIT $5`,
+      [
+        filter.fromIso || null,
+        filter.toIso || null,
+        filter.action || null,
+        filter.actorType || null,
+        filter.limit && filter.limit > 0 ? filter.limit : 100,
+      ],
+    );
+    return unwrapQueryResult<SagaSweepAuditEntry>(rawResult);
+  }
+
+  async getReconciliationSnapshot(input: {
+    fromIso?: string;
+    toIso?: string;
+    bookingReferences?: readonly string[];
+  }): Promise<BookingReconciliationRecord[]> {
+    const refs = [...(input.bookingReferences ?? [])].filter(Boolean);
+    const from = input.fromIso || null;
+    const to = input.toIso || null;
+    const rawResult = await this.drafts.query(
+      `SELECT d.id AS "bookingReference",
+              d.user_id AS "accountId",
+              d.flow_state AS "flowState",
+              d.status AS "status",
+              COALESCE(d.total_piastres, 0)::int AS "totalPiastres",
+              COALESCE(d.currency, 'EGP') AS "currency",
+              COALESCE(d.payment_reference, '') AS "paymentReference",
+              COALESCE(to_char(d.payment_succeeded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'), '') AS "paymentSucceededAt",
+              COALESCE(d.saga_step, '') AS "sagaStep",
+              COUNT(t.id)::int AS "ticketCount",
+              COUNT(t.id) FILTER (WHERE t.status = 'active')::int AS "activeTicketCount",
+              (d.parked_at IS NOT NULL) AS "parked",
+              COALESCE(d.parked_reason, '') AS "parkedReason",
+              to_char(d.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "createdAt",
+              to_char(d.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "updatedAt",
+              d.charge_cancelled AS "chargeCancelled"
+         FROM booking_draft d
+         LEFT JOIN ticket t ON t.booking_reference = d.id
+        WHERE (
+          ($1::timestamptz IS NULL AND $2::timestamptz IS NULL AND cardinality($3::text[]) = 0)
+          OR (
+            ($1::timestamptz IS NOT NULL OR $2::timestamptz IS NOT NULL)
+            AND ($1::timestamptz IS NULL OR d.updated_at >= $1 OR d.created_at >= $1)
+            AND ($2::timestamptz IS NULL OR d.created_at <= $2)
+          )
+          OR (cardinality($3::text[]) > 0 AND d.id::text = ANY($3::text[]))
+        )
+        GROUP BY d.id
+        ORDER BY d.updated_at DESC
+        LIMIT 2000`,
+      [from, to, refs],
+    );
+    return unwrapQueryResult<BookingReconciliationRecord>(rawResult);
   }
 
   private async set(

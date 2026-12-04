@@ -2,13 +2,16 @@ import { randomUUID } from 'node:crypto';
 import {
   Injectable,
   Logger,
+  Optional,
   type OnApplicationShutdown,
   type OnModuleInit,
 } from '@nestjs/common';
 
+import { MAX_SAGA_ATTEMPTS } from '../../config/saga-sweeper.settings.js';
 import { BookingFlowRepository } from './repositories/booking-flow.repository.js';
 import { BookingConfirmationService } from './services/booking-confirmation.service.js';
 import { BookingFlowService } from './services/booking-flow.service.js';
+import { BookingSagaSweeperService } from './services/booking-saga-sweeper.service.js';
 
 /** How often the worker looks for work. Each pass is bounded by the claim. */
 const SCAN_INTERVAL_MS = 2_000;
@@ -36,6 +39,7 @@ export class BookingFlowWorker implements OnModuleInit, OnApplicationShutdown {
     private readonly repository: BookingFlowRepository,
     private readonly flow: BookingFlowService,
     private readonly confirmation: BookingConfirmationService,
+    @Optional() private readonly sweeper?: BookingSagaSweeperService,
   ) {}
 
   onModuleInit(): void {
@@ -59,6 +63,7 @@ export class BookingFlowWorker implements OnModuleInit, OnApplicationShutdown {
       await this.resumeStalled();
       await this.runCompensations();
       await this.logChargedWithoutOutcome();
+      await this.sweeper?.sweepScheduled();
     } catch (error: unknown) {
       this.logger.error(`Booking flow scan failed: ${messageOf(error)}`);
     } finally {
@@ -95,27 +100,43 @@ export class BookingFlowWorker implements OnModuleInit, OnApplicationShutdown {
       } catch (error: unknown) {
         // The step keeps its place; the next pass tries it again.
         if (flow.flowState === 'confirming' || flow.flowState === 'refunding') {
+          const reason = messageOf(error);
           const attempts = await this.repository.deferSaga(
             flow.id,
             this.workerId,
-            messageOf(error),
+            reason,
           );
-          if (attempts !== null && attempts >= 12) {
+          if (attempts !== null && attempts >= MAX_SAGA_ATTEMPTS) {
             await this.repository.deadLetterCompensation(
               flow.id,
               attempts,
-              messageOf(error),
+              reason,
             );
+            await this.sweeper?.parkIfExhausted({
+              id: flow.id,
+              flowState: flow.flowState,
+              attempts,
+              reason,
+            });
             this.logger.error(
-              `DEAD LETTER: saga for booking ${flow.id} failed ${attempts} times; retry continues`,
+              `DEAD LETTER: saga for booking ${flow.id} failed ${attempts} times; parked for operator review`,
             );
           }
         } else {
-          await this.repository.deferResume(
+          const reason = messageOf(error);
+          const attempts = await this.repository.deferResume(
             flow.id,
             this.workerId,
-            messageOf(error),
+            reason,
           );
+          if (typeof attempts === 'number' && attempts >= MAX_SAGA_ATTEMPTS) {
+            await this.sweeper?.parkIfExhausted({
+              id: flow.id,
+              flowState: flow.flowState,
+              attempts,
+              reason,
+            });
+          }
         }
         this.logger.warn(
           `Booking ${flow.id} stays at ${flow.flowState}; the step will retry: ${messageOf(error)}`,
