@@ -30,6 +30,7 @@
     "test:holds": "vitest run --config ./vitest.config.holds.ts",
     "check:catalogue": "tsx scripts/check-detail-catalogue.ts",
     "demo:cache": "tsx scripts/demo-cache-story.ts",
+    "ops:dlq": "tsx scripts/ops-dead-letters.ts",
     "keys:generate": "node scripts/generate-dev-keys.mjs",
     "seed:all": "node scripts/seed-all.mjs",
     "seed:stations": "node dist/apps/catalog/src/database/seeds/stations.seed.js",
