@@ -12,6 +12,7 @@ import {
   type MarkNotificationReadRequest,
   type MarkNotificationReadResponse,
   type TripCancellationBookingVoidedPayloadV1,
+  type TripCancelledPayloadV1,
   type TripDelayedPayloadV1,
   type UnreadCountResponse,
 } from '@app/contracts';
@@ -262,5 +263,13 @@ export class TripDisruptionNotificationsService {
       await this.unread.invalidate(accountId);
     }
     return { unreadCount: await this.unread.current(accountId) };
+  }
+
+  async handleTripCancelled(payload: TripCancelledPayloadV1): Promise<void> {
+    await this.repository.markTripCancelled(
+      payload.tripId,
+      payload.cancellationId,
+      payload.cancelledAt,
+    );
   }
 }
