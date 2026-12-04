@@ -1,12 +1,12 @@
 import { BadRequestException } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import Stripe from 'stripe';
-import { StripeWebhookController } from './controllers/stripe-webhook.controller.js';
-import type { SavedCardsService } from './services/saved-cards.service.js';
-import { StripeService } from './services/stripe.service.js';
+import { StripeWebhookController } from './stripe-webhook.controller.js';
+import type { SavedCardsService } from '../services/saved-cards.service.js';
+import { StripeService } from '../services/stripe.service.js';
 import type { DataSource } from 'typeorm';
-import type { RefundWebhookService } from '../charges/services/refund-webhook.service.js';
-import type { ChargeWebhookService } from '../charges/services/charge-webhook.service.js';
+import type { RefundWebhookService } from '../../charges/services/refund-webhook.service.js';
+import type { ChargeWebhookService } from '../../charges/services/charge-webhook.service.js';
 
 describe('StripeWebhookController', () => {
   afterEach(() => vi.unstubAllEnvs());
