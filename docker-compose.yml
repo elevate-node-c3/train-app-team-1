@@ -278,6 +278,45 @@ services:
       BCRYPT_COST: ${BCRYPT_COST:-12}
       OPERATOR_SEED_PASSWORD: "${OPERATOR_SEED_PASSWORD:-Operator!Dev123}"
       CONDUCTOR_SEED_PASSWORD: "${CONDUCTOR_SEED_PASSWORD:-Conductor!Dev123}"
+      # The traveller seed encrypts and blind-indexes National IDs itself.
+      NATIONAL_ID_ACTIVE_KEY_VERSION: ${NATIONAL_ID_ACTIVE_KEY_VERSION:-}
+      NATIONAL_ID_ENCRYPTION_KEYS: ${NATIONAL_ID_ENCRYPTION_KEYS:-}
+      NATIONAL_ID_BLIND_INDEX_KEY: ${NATIONAL_ID_BLIND_INDEX_KEY:-}
+
+  # Run on demand: docker compose run --rm load-seeder
+  # The travellers the k6 runs sign in as. Separate from the demo seed so a
+  # reviewer's stack never carries hundreds of synthetic accounts.
+  load-seeder:
+    profiles: ['load']
+    build:
+      <<: *build
+      target: seeder
+      args:
+        APP: identity
+    depends_on: *service-deps
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/identity
+      BCRYPT_COST: ${BCRYPT_COST:-12}
+      LOAD_TRAVELLERS: ${LOAD_TRAVELLERS:-400}
+      LOAD_TRAVELLER_PASSWORD: "${LOAD_TRAVELLER_PASSWORD:-Loadtest!Dev123}"
+      NATIONAL_ID_ACTIVE_KEY_VERSION: ${NATIONAL_ID_ACTIVE_KEY_VERSION:-}
+      NATIONAL_ID_ENCRYPTION_KEYS: ${NATIONAL_ID_ENCRYPTION_KEYS:-}
+      NATIONAL_ID_BLIND_INDEX_KEY: ${NATIONAL_ID_BLIND_INDEX_KEY:-}
+    command:
+      ['node', 'dist/apps/identity/src/database/seeds/load-travellers.seed.js']
+
+  # Run on demand: docker compose run --rm k6 run seat-contention.js
+  # k6 ships as a container so no reviewer has to install it.
+  k6:
+    profiles: ['load']
+    image: grafana/k6:latest
+    environment:
+      GATEWAY_URL: http://gateway:3000
+    volumes:
+      - ./load:/load
+    working_dir: /load
+    entrypoint: ['k6']
 
 volumes:
   postgres_data:

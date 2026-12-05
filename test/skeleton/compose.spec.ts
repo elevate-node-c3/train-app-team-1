@@ -11,7 +11,8 @@ const SERVICES = [
   'notification',
 ] as const;
 const INFRA = ['postgres', 'redis', 'rabbitmq', 'mailpit'] as const;
-const ONE_SHOT = ['seeder'] as const;
+// Run with `docker compose run --rm <name>`; never part of normal startup.
+const ONE_SHOT = ['seeder', 'load-seeder', 'k6'] as const;
 // Jaeger is infra that nothing waits for, so it carries no healthcheck: a
 // service must boot and serve with tracing unreachable (TA-116).
 const TELEMETRY = ['jaeger'] as const;
@@ -90,7 +91,7 @@ describe('compose infrastructure', () => {
 });
 
 describe('compose services', () => {
-  it('defines all seven services, the seeder and no extras', () => {
+  it('defines all seven services, the on-demand ones and no extras', () => {
     const defined = Object.keys(compose.services).filter(
       (n) =>
         !INFRA.includes(n as any) &&
