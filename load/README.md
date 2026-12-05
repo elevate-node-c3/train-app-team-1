@@ -21,7 +21,7 @@ docker compose run --rm load-seeder         # 400 travellers for the runs
 each straight into identity's database. It has to: the gateway's
 `complete-profile` and `add-passenger` buckets carry no email, so their key is
 the caller's IP alone and provisioning hundreds of travellers over HTTP would
-share one budget of five profiles a minute. Sign-in *does* carry the email, so
+share one budget of five profiles a minute. Sign-in _does_ carry the email, so
 that part still goes through the gateway. The seed is idempotent — run it
 again and nothing changes.
 
@@ -30,12 +30,18 @@ Holds are off by default. The runs need them on:
 ```bash
 # .env
 HOLD_CREATION_ENABLED=true
-RATE_LIMIT_MULTIPLIER=20
+RATE_LIMIT_MULTIPLIER=100
 ```
 
 `RATE_LIMIT_MULTIPLIER` widens every rate-limit budget for a load run from one
 host. It defaults to 1, which leaves the documented limits exactly as they are,
 and a value below 1 is ignored. Take it back out when you are done.
+
+100, not 20: search is limited to 60 a minute, so a 50-rps run needs 3000 a
+minute and a multiplier of 20 caps it at exactly 2400 answered requests. The
+gateway must be restarted for a change to reach it — `docker compose up -d
+gateway`, then `docker compose exec gateway printenv RATE_LIMIT_MULTIPLIER` to
+be sure it arrived.
 
 Then mint the tokens k6 uses:
 
@@ -43,11 +49,24 @@ Then mint the tokens k6 uses:
 npm run load:provision      # writes load/travellers.json — gitignored, live tokens
 ```
 
+**Access tokens live 15 minutes.** Re-run this before each run: a run that
+drifts past the lifetime reports refusals that have nothing to do with load.
+Provisioning signs in 400 travellers at a concurrency of 4 and takes about two
+minutes, because sign-in verifies a bcrypt hash at cost 12 and that blocks
+identity's event loop.
+
 ## Seat contention
 
 ```bash
-npm run load:contention     # 400 VUs at the same instant -> results/seat-contention.json
+npm run load:contention     # 400 VUs at the same instant
 npm run load:invariant      # the guarantee, read from inventory's database
+```
+
+For one VU level with its own summary file:
+
+```bash
+docker compose run --rm k6 run --env LOAD_VUS=100 \
+  --summary-export results/seat-contention-100vu.json seat-contention.js
 ```
 
 The run only produces traffic. `load:invariant` is what proves the guarantee:
@@ -57,14 +76,24 @@ overlapping segments, comparing the rows itself rather than trusting
 live occupations it looked at and fails if there were none, because a check
 that passes over an empty table proves nothing.
 
-The run mixes group sizes of one to three and three segment shapes:
-Alexandria → Ramsis, the **overlapping** Tanta → Giza, and the **touching**
-Ramsis → Aswan, which must not lose to the others (BR-23). The per-segment
-breakdown of `holds_won` in the summary is where you see that.
+The run mixes group sizes of one to three and three segment shapes, all of
+which overlap the same stretch of line: `short` Alexandria → Ramsis,
+`whole-line` Alexandria → Aswan and `inner` Tanta → Giza. Only station pairs
+with a fare on the train can be held at all — a pair without one is refused
+`SALES_CLOSED` before inventory sees it, which is why there is no
+touching-segment shape.
 
-Expect a lot of `holds_lost_seat_taken`: that is the point. Every one of them
-must carry `SEAT_TAKEN`, `SEAT_ALREADY_TAKEN` or `INSUFFICIENT_SEATS` as a 409
-— a 5xx, a timeout or any other code fails the run.
+Expect a lot of `holds_lost_seat_taken`: that is the point. Every one must
+carry `SEAT_TAKEN`, `SEAT_ALREADY_TAKEN` or `INSUFFICIENT_SEATS` as a 409. A
+5xx, a timeout or any other code fails the run. `holds_passenger_overlap`
+counts `PASSENGER_ALREADY_BOOKED`, which is also correct and is expected on a
+rerun inside the hold TTL.
+
+**It does not pass at 400 VUs.** Past about 100 concurrent holds the losers get
+a 5xx instead of a documented code, because the hold path serialises on the
+trip's seats and the queue outlives the gateway's 6-second booking deadline.
+See [results/README.md](results/README.md) — that is a finding, not a flaky
+run, so do not lower the VU count to make it green.
 
 ### After the run
 
@@ -86,6 +115,9 @@ cache-aside read already records a hit or a miss in Redis, so `load:cache`
 just reads them. One miss is one search query, so the miss count is also the
 database load the run caused.
 
+`--reset` zeroes the counters, not the cache, so a run straight after another
+starts warm. Flush the search keys first if you want a cold number.
+
 Then the same run with Redis stopped, which must stay slower rather than
 broken (§2.3 rule 7):
 
@@ -100,12 +132,12 @@ Report the p95 as a multiple of the warm run's.
 
 ## Knobs
 
-| Variable | Default | Where |
-| --- | --- | --- |
-| `LOAD_TRAVELLERS` | 400 | `load-seeder`, `load:provision` |
+| Variable                  | Default           | Where                           |
+| ------------------------- | ----------------- | ------------------------------- |
+| `LOAD_TRAVELLERS`         | 400               | `load-seeder`, `load:provision` |
 | `LOAD_TRAVELLER_PASSWORD` | `Loadtest!Dev123` | `load-seeder`, `load:provision` |
-| `LOAD_VUS` | 400 | `seat-contention.js` |
-| `LOAD_SEARCH_RPS` | 50 | `search-load.js` |
-| `LOAD_SEARCH_DURATION` | `2m` | `search-load.js` |
-| `LOAD_MIN_OCCUPATIONS` | 1 | `load:invariant` |
-| `RATE_LIMIT_MULTIPLIER` | 1 | the gateway |
+| `LOAD_VUS`                | 400               | `seat-contention.js`            |
+| `LOAD_SEARCH_RPS`         | 50                | `search-load.js`                |
+| `LOAD_SEARCH_DURATION`    | `2m`              | `search-load.js`                |
+| `LOAD_MIN_OCCUPATIONS`    | 1                 | `load:invariant`                |
+| `RATE_LIMIT_MULTIPLIER`   | 1                 | the gateway                     |

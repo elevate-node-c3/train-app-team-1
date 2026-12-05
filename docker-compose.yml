@@ -146,6 +146,8 @@ services:
       JWT_KEY_ID: ${JWT_KEY_ID:-dev-1}
       JWT_CLOCK_SKEW_SECONDS: ${JWT_CLOCK_SKEW_SECONDS:-30}
       JWT_PUBLIC_KEY_FILE: /app/config/jwt/dev-public.pem
+      # 1 keeps the documented limits; the TA-117 load runs raise it.
+      RATE_LIMIT_MULTIPLIER: ${RATE_LIMIT_MULTIPLIER:-1}
     volumes:
       # Public key only.
       - ./config/jwt/dev-public.pem:/app/config/jwt/dev-public.pem:ro
@@ -291,8 +293,10 @@ services:
     build:
       <<: *build
       target: seeder
+      # Same arg as the seeder: that target merges catalog's dist with
+      # identity's, and asserts both are present. Sharing it shares the cache.
       args:
-        APP: identity
+        APP: catalog
     depends_on: *service-deps
     environment:
       <<: *service-env

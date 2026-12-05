@@ -19,6 +19,15 @@ export const PASSENGERS_PER_TRAVELLER = 3;
 /** Passenger serials are 10000 + i * 3 + k, which must stay five digits. */
 export const MAX_LOAD_TRAVELLERS = 5000;
 
+/**
+ * No index in the name: `validateFullName` takes two or more words of Arabic
+ * or Latin letters only, so a digit makes the whole hold fail with
+ * INVALID_FULL_NAME when identity reads the passenger back. Names need not be
+ * unique — the National ID carries that.
+ */
+const TRAVELLER_NAME = 'Load Traveller';
+const PASSENGER_NAME = 'Load Passenger';
+
 export interface LoadPassenger {
   id: string;
   fullName: string;
@@ -59,12 +68,12 @@ export function loadTravellers(count: number): LoadTraveller[] {
     email: `load-${index}@train.local`,
     phoneNumber: `010${90_000_000 + index}`,
     nationalId: nationalId(90_000 + index),
-    fullName: `Load Traveller ${index}`,
+    fullName: TRAVELLER_NAME,
     passengers: Array.from(
       { length: PASSENGERS_PER_TRAVELLER },
       (_slot, slot) => ({
         id: passengerUuid(index, slot),
-        fullName: `Load Passenger ${index}-${slot}`,
+        fullName: PASSENGER_NAME,
         nationalId: nationalId(
           10_000 + index * PASSENGERS_PER_TRAVELLER + slot,
         ),

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { validateFullName } from '../../modules/auth/validators/full-name.validator.js';
 import { validateNationalId } from '../../modules/auth/validators/national-id.validator.js';
 import { DEMO_PASSENGERS, DEMO_TRAVELLER } from './demo-traveller.js';
 import {
@@ -20,6 +21,17 @@ describe('load travellers', () => {
     expect(travellers).toHaveLength(500);
     for (const traveller of travellers) {
       expect(traveller.passengers).toHaveLength(PASSENGERS_PER_TRAVELLER);
+    }
+  });
+
+  // A digit in a name passes the seed and fails every hold with
+  // INVALID_FULL_NAME, which is how the first load run was lost.
+  it('names everyone the way validateFullName demands', () => {
+    for (const traveller of travellers) {
+      expect(validateFullName(traveller.fullName).valid).toBe(true);
+      for (const passenger of traveller.passengers) {
+        expect(validateFullName(passenger.fullName).valid).toBe(true);
+      }
     }
   });
 

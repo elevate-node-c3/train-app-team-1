@@ -96,6 +96,15 @@ export default function () {
 
   if (response.status !== 200) {
     refused.add(1, { status: String(response.status) });
+    // Tags do not reach the summary unless a threshold names them. 401 here
+    // means the tokens aged out mid-run: they live 15 minutes, so re-run
+    // `npm run load:provision` before a long run.
+    if (__ITER % 500 === 0) {
+      const body = response.json();
+      console.warn(
+        `search refused ${response.status} ${(body && body.error && body.error.code) || '?'}`,
+      );
+    }
   } else {
     const body = response.json();
     const trips = (body && body.data && body.data.trips) || [];

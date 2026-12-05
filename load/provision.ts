@@ -20,7 +20,14 @@ import {
 import { loadTravellers } from '../apps/identity/src/database/seeds/load-travellers.js';
 
 const GATEWAY_URL = process.env.GATEWAY_URL ?? 'http://localhost:3000';
-const CONCURRENCY = Number(process.env.LOAD_PROVISION_CONCURRENCY ?? 20);
+/**
+ * Low on purpose. Sign-in verifies a bcrypt hash at cost 12, which blocks
+ * identity's event loop, so concurrent sign-ins queue rather than overlap:
+ * at 20 the queue outlived the gateway's gRPC deadline and 399 of 400
+ * travellers came back 504. Provisioning is setup, not the thing being
+ * measured, so it can afford to be slow.
+ */
+const CONCURRENCY = Number(process.env.LOAD_PROVISION_CONCURRENCY ?? 4);
 const OUTPUT = join(dirname(fileURLToPath(import.meta.url)), 'travellers.json');
 
 export interface ProvisionedTraveller {
@@ -29,7 +36,11 @@ export interface ProvisionedTraveller {
   passengerIds: string[];
 }
 
-async function signIn(email: string, password: string): Promise<string | null> {
+async function signIn(
+  email: string,
+  password: string,
+  attempt = 1,
+): Promise<string | null> {
   const response = await fetch(`${GATEWAY_URL}/api/v1/auth/sign-in`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'accept-language': 'en' },
@@ -42,6 +53,12 @@ async function signIn(email: string, password: string): Promise<string | null> {
 
   const token = body?.data?.tokens?.accessToken;
   if (token) return token;
+
+  // A queued bcrypt can outlive the deadline; one retry costs a second.
+  if (response.status >= 500 && attempt === 1) {
+    await new Promise((settle) => setTimeout(settle, 1000));
+    return signIn(email, password, 2);
+  }
 
   console.error(
     `provision: ${email} could not sign in (${response.status} ${body?.error?.code ?? 'no code'})`,

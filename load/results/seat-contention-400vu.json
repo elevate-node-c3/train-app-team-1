@@ -1,0 +1,164 @@
+{
+    "metrics": {
+        "holds_refused_other": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "iterations": {
+            "count": 400,
+            "rate": 49.88327686092039
+        },
+        "hold_duration": {
+            "p(90)": 7660.419160900001,
+            "p(95)": 7771.484378699998,
+            "avg": 6976.919056062502,
+            "min": 6065.334354,
+            "med": 7063.772834,
+            "max": 7879.150264,
+            "thresholds": {
+                "p(95)<2000": true,
+                "p(99)<4000": true
+            }
+        },
+        "holds_rate_limited": {
+            "count": 0,
+            "rate": 0,
+            "thresholds": {
+                "count==0": false
+            }
+        },
+        "http_req_duration{expected_response:true}": {
+            "med": 37.090903,
+            "max": 37.090903,
+            "p(90)": 37.090903,
+            "p(95)": 37.090903,
+            "avg": 37.090903,
+            "min": 37.090903
+        },
+        "http_req_connecting": {
+            "avg": 3.1735082793017484,
+            "min": 0.109806,
+            "med": 1.120561,
+            "max": 25.717889,
+            "p(90)": 6.67846,
+            "p(95)": 17.816262
+        },
+        "http_req_failed": {
+            "passes": 400,
+            "fails": 1,
+            "value": 0.9975062344139651
+        },
+        "vus_max": {
+            "value": 400,
+            "min": 370,
+            "max": 400
+        },
+        "http_req_sending": {
+            "med": 0.451324,
+            "max": 56.061129,
+            "p(90)": 2.03201,
+            "p(95)": 3.571693,
+            "avg": 1.0270933615960105,
+            "min": 0.0099
+        },
+        "http_req_duration": {
+            "avg": 6959.612751441398,
+            "min": 37.090903,
+            "med": 7061.276649,
+            "max": 7879.150264,
+            "p(90)": 7659.344033,
+            "p(95)": 7769.539264
+        },
+        "http_req_blocked": {
+            "p(90)": 6.822969,
+            "p(95)": 19.428149,
+            "avg": 3.4803763167082282,
+            "min": 0.144207,
+            "med": 1.222366,
+            "max": 56.166734
+        },
+        "iteration_duration": {
+            "avg": 6980.987810985002,
+            "min": 6069.732091,
+            "med": 7065.4424745,
+            "max": 7879.8297,
+            "p(90)": 7661.765474100001,
+            "p(95)": 7787.908505999999
+        },
+        "http_req_receiving": {
+            "max": 8.010231,
+            "p(90)": 0.200711,
+            "p(95)": 0.275315,
+            "avg": 0.2000446907730674,
+            "min": 0.021801,
+            "med": 0.127807
+        },
+        "vus": {
+            "value": 20,
+            "min": 0,
+            "max": 400
+        },
+        "http_req_tls_handshaking": {
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0,
+            "p(95)": 0,
+            "avg": 0
+        },
+        "data_sent": {
+            "count": 523040,
+            "rate": 65227.3728233395
+        },
+        "http_req_waiting": {
+            "avg": 6958.385613389028,
+            "min": 36.824889,
+            "med": 7056.078368,
+            "max": 7878.739842,
+            "p(90)": 7659.026417,
+            "p(95)": 7769.08994
+        },
+        "http_reqs": {
+            "count": 401,
+            "rate": 50.00798505307269
+        },
+        "checks": {
+            "passes": 0,
+            "fails": 400,
+            "value": 0
+        },
+        "data_received": {
+            "rate": 31197.001348819613,
+            "count": 250160
+        },
+        "holds_server_error": {
+            "count": 400,
+            "rate": 49.88327686092039,
+            "thresholds": {
+                "count==0": true
+            }
+        }
+    },
+    "setup_data": {
+        "date": "2026-12-08",
+        "tripId": "00000080-0000-4000-8000-000000000001"
+    },
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "held, or refused with a documented code": {
+                "fails": 400,
+                "name": "held, or refused with a documented code",
+                "path": "::held, or refused with a documented code",
+                "id": "27eabbb24d5d05b18f4eb2fe3fecb0c3",
+                "passes": 0
+            }
+        },
+        "name": ""
+    }
+}

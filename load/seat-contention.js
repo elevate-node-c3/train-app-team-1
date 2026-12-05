@@ -22,7 +22,7 @@ const GATEWAY_URL = __ENV.GATEWAY_URL || 'http://localhost:3000';
 const API = `${GATEWAY_URL}/api/v1`;
 const TRAVELLERS = JSON.parse(open('./travellers.json'));
 
-/** The e2e network seed: alexandria 0, tanta 1, banha 2, ramsis 3, giza 4, aswan 6. */
+/** The e2e network seed: alexandria 1, tanta 2, banha 3, ramsis 4, giza 5, aswan 7. */
 const STATIONS = {
   alexandria: '00000003-0000-4000-8000-000000000001',
   tanta: '00000003-0000-4000-8000-000000000002',
@@ -32,11 +32,22 @@ const STATIONS = {
 };
 const FIRST_CLASS = '00000005-0000-4000-8000-000000000001';
 
-/** Two shapes fight over [0,3); the third only touches it and must not lose. */
+/**
+ * Three shapes that all overlap [1,4), so every one of them contends for the
+ * same seats: a short ride, the whole line, and one that starts and ends
+ * between the two.
+ *
+ * Only pairs with a fare on this train can be held at all — a pair without one
+ * is refused SALES_CLOSED before inventory ever sees it.
+ *
+ * shortcut: no touching-but-not-overlapping pair has a fare on the seeded
+ * train, so BR-23's "touching segments do not conflict" case is not exercised
+ * here; add a Ramsis -> Aswan fare to the catalog seed and a fourth shape.
+ */
 const SEGMENTS = [
-  { name: 'full', from: STATIONS.alexandria, to: STATIONS.ramsis },
-  { name: 'overlapping', from: STATIONS.tanta, to: STATIONS.giza },
-  { name: 'touching', from: STATIONS.ramsis, to: STATIONS.aswan },
+  { name: 'short', from: STATIONS.alexandria, to: STATIONS.ramsis },
+  { name: 'whole-line', from: STATIONS.alexandria, to: STATIONS.aswan },
+  { name: 'inner', from: STATIONS.tanta, to: STATIONS.giza },
 ];
 
 /** The codes a loser is documented to receive. Anything else is a defect. */
@@ -48,6 +59,7 @@ const SEAT_TAKEN_CODES = [
 
 const held = new Counter('holds_won');
 const lostToSeatTaken = new Counter('holds_lost_seat_taken');
+const passengerAlreadyBooked = new Counter('holds_passenger_overlap');
 const refusedForAnotherReason = new Counter('holds_refused_other');
 const brokeTheServer = new Counter('holds_server_error');
 const rateLimited = new Counter('holds_rate_limited');
@@ -114,7 +126,8 @@ export default function (setupData) {
         'content-type': 'application/json',
         'accept-language': 'en',
         authorization: `Bearer ${traveller.accessToken}`,
-        'idempotency-key': `k6-${__VU}-${__ITER}-${Date.now()}`,
+        // BookingRequestGuard refuses anything that is not a UUID.
+        'idempotency-key': crypto.randomUUID(),
       },
       tags: { segment: segment.name, groupSize: String(groupSize) },
     },
@@ -129,17 +142,29 @@ export default function (setupData) {
     held.add(1, { segment: segment.name });
   } else if (response.status === 409 && SEAT_TAKEN_CODES.includes(code)) {
     lostToSeatTaken.add(1, { segment: segment.name });
+  } else if (response.status === 409 && code === 'PASSENGER_ALREADY_BOOKED') {
+    // Correct, and expected on a rerun inside the hold TTL: this traveller's
+    // passenger still holds a seat over the same stretch of line, so the
+    // passenger-overlap rule answers before seat contention can.
+    passengerAlreadyBooked.add(1, { segment: segment.name });
   } else if (response.status === 429) {
     rateLimited.add(1, { segment: segment.name });
   } else if (response.status >= 500 || response.status === 0) {
     brokeTheServer.add(1, { segment: segment.name });
   } else {
     refusedForAnotherReason.add(1, { segment: segment.name, code: code });
+    // Tags do not reach the summary unless a threshold names them, and an
+    // undocumented refusal is exactly what the report has to name.
+    console.warn(
+      `refused ${response.status} ${code} on ${segment.name} (${groupSize} passenger(s))`,
+    );
   }
 
   check(response, {
-    'held or lost to a documented seat-taken code': () =>
+    'held, or refused with a documented code': () =>
       response.status === 201 ||
-      (response.status === 409 && SEAT_TAKEN_CODES.includes(code)),
+      (response.status === 409 &&
+        (SEAT_TAKEN_CODES.includes(code) ||
+          code === 'PASSENGER_ALREADY_BOOKED')),
   });
 }
