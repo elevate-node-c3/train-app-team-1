@@ -95,19 +95,81 @@ inside the budget, with the hold untouched and full recovery on restart.
 **This needs a decision from the ticket's owner**: amend the criterion, or
 accept passenger data living in booking.
 
+## Money and tickets agree (AC-11)
+
+Driven with Stripe in test mode. Stripe cannot reach localhost, so the
+`payment_intent.succeeded` event is signed locally with `STRIPE_WEBHOOK_SECRET`
+and posted from inside the payment container, which publishes no host port. The
+charge and the refund themselves are real Stripe test-mode objects.
+
+A full journey: card saved (visa 4242 via `pm_card_visa`), seats held, terms
+accepted, a PaymentIntent of 21400 piastres confirmed, the signed webhook
+delivered. The saga then settled by itself:
+
+```text
+booking_draft.flow_state   confirmed
+ticket                     1 active
+payment_charge.status      succeeded
+```
+
+Reconciliation over that window found nothing wrong:
+
+```text
+stripeIntentsScanned 1   findingsCount 0   repairsCount 0   status completed
+```
+
+And the saga sweeper found nothing stuck: `resumedCount 0, compensatedCount 0,
+parkedCount 0`, with no parked sagas listed.
+
+## A refund requested while the breaker is open (AC-8)
+
+Payment was restarted with an unusable Stripe key, five calls were made to open
+the breaker, and the traveller cancelled a ticket **inside the 30-second open
+window**.
+
+```text
+cancellation            200 CANCELLED, refund 20000 piastres, in 230ms
+refund row              pending          (queued, not lost)
+```
+
+The traveller was answered in 230ms because the breaker failed fast rather than
+waiting on Stripe. The real key was then restored:
+
+```text
+refund row              refunded
+refunds in Stripe       1   re_3UjRSTBJYLBdbs3A1cnaGxhw  succeeded  20000 egp
+```
+
+Exactly one refund, for the right amount, with no second attempt against
+Stripe. Nothing was lost while the breaker was open and nothing was duplicated
+when it closed.
+
+### An auth failure is not a transient one
+
+A first attempt at this drill used the invalid key for the refund itself, and
+the refund was marked `failed` with `retryable = false` and
+`failure_code = stripe_http_401`. That is the right call: retrying a rejected
+API key forever would never succeed, so it is parked for an operator instead of
+queued. The queue-and-retry behaviour above belongs to a *transient* refusal,
+which is what an open breaker is. Worth knowing before reading a failed refund
+as a lost one.
+
 ## What this drill does not cover
 
-- **Money and tickets agreeing afterwards.** The drill drives a journey to a
-  held booking, not through a charge, because confirming a payment needs Stripe.
-  With no charge there is no money to reconcile, so the reconciliation half of
-  AC-11 is unverified here. PLAT-4's reconciliation and saga sweeper have their
-  own integration suites.
-- **A consumer killed mid-message.** The ordering guarantees are covered as
-  unit tests in `libs/messaging/src/messaging-lifecycle.spec.ts`: readiness
-  flips in `onModuleDestroy`, in-flight messages are acknowledged before the
-  channel closes, and channels close only in `onApplicationShutdown`. A kill in
-  the middle of a handler, with a queue count either side, is not driven here.
-- **The breaker opening against a real Stripe outage.** Covered as unit tests
-  in `stripe.service.spec.ts`: it opens after five failures, fails fast with
-  `DEPENDENCY_UNAVAILABLE` and `retryAfter` 30, probes half-open after the reset
-  window, closes on success and re-opens on a failed probe.
+- **A consumer killed mid-message with no grace.** AC-10 is driven as a real
+  SIGTERM drain in `test/e2e/graceful-shutdown.e2e-spec.ts`: six verification
+  events in flight, `docker compose stop` underneath them, the consumer gone,
+  then exactly six emails after the restart, no duplicates, none lost, and the
+  queue drained to zero. A `kill -9` in the middle of a handler, which should
+  return the message to the queue rather than finish it, is covered only by the
+  hook-ordering unit tests in `libs/messaging/src/messaging-lifecycle.spec.ts`.
+- **The breaker against a real Stripe outage**, as opposed to an unusable key.
+  Its state machine is covered in `stripe.service.spec.ts`: it opens after five
+  failures, fails fast with `DEPENDENCY_UNAVAILABLE` and `retryAfter` 30, probes
+  half-open after the reset window, closes on success and re-opens on a failed
+  probe.
+- **Automation of the two drills above.** The kill drill and the SIGTERM drain
+  run as e2e specs. The charge, reconciliation and refund walk-through was run
+  by hand, because it needs Stripe keys, a locally signed webhook and a service
+  restarted with a broken key. The commands and the observed output are here so
+  it can be repeated; it is not part of `npm run test:e2e`.
