@@ -6,7 +6,12 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import { Observable } from 'rxjs';
-import { withBookingReference } from './trace-context.js';
+import { tap } from 'rxjs/operators';
+import { trace } from '@opentelemetry/api';
+import {
+  BOOKING_REFERENCE_ATTRIBUTE,
+  withBookingReference,
+} from './trace-context.js';
 
 /**
  * Puts the booking reference of a request into baggage, so every span of every
@@ -24,12 +29,27 @@ export class BookingReferenceInterceptor implements NestInterceptor {
     const request = context.switchToHttp().getRequest<Request>();
     const reference = referenceOf(request);
     if (!reference) {
-      return next.handle();
+      // A create request has no reference yet: booking mints it. Tag the
+      // request's own span from the response so the trace is still findable by
+      // it, even though the spans below it finished before it existed.
+      return next.handle().pipe(tap((body) => tagFromResponse(body)));
     }
 
     // The baggage has to be active while the route runs, not only when it is
     // set, so the handler is invoked inside the context.
     return withBookingReference(reference, () => next.handle());
+  }
+}
+
+function tagFromResponse(body: unknown): void {
+  const span = trace.getActiveSpan();
+  if (!span || !body || typeof body !== 'object') return;
+
+  const payload = body as Record<string, unknown>;
+  const data = (payload.data ?? payload) as Record<string, unknown>;
+  const reference = data?.bookingReference;
+  if (typeof reference === 'string' && reference.length > 0) {
+    span.setAttribute(BOOKING_REFERENCE_ATTRIBUTE, reference);
   }
 }
 

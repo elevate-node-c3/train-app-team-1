@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest';
-import { propagation, ROOT_CONTEXT, type Span } from '@opentelemetry/api';
+import { propagation, ROOT_CONTEXT, trace, type Span } from '@opentelemetry/api';
 import { of } from 'rxjs';
 import {
   BOOKING_REFERENCE_ATTRIBUTE,
@@ -120,6 +120,27 @@ describe('booking reference in telemetry (TA-116)', () => {
         next,
       );
       await expect(firstValue(result)).resolves.toBe('ENR-8');
+    });
+
+    it('tags a create response, whose reference did not exist on the way in', async () => {
+      const tracer = trace.getTracer('test');
+      const attributes = await tracer.startActiveSpan('POST /bookings', async (span) => {
+        const recorded: Record<string, unknown> = {};
+        span.setAttribute = ((key: string, value: unknown) => {
+          recorded[key] = value;
+          return span;
+        }) as typeof span.setAttribute;
+
+        await firstValue(
+          interceptor.intercept(httpContext({ params: {}, body: {} }), {
+            handle: () => of({ data: { bookingReference: 'ENR-NEW' } }),
+          }),
+        );
+        span.end();
+        return recorded;
+      });
+
+      expect(attributes[BOOKING_REFERENCE_ATTRIBUTE]).toBe('ENR-NEW');
     });
 
     it('passes a request with no booking straight through', async () => {
