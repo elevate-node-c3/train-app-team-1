@@ -29,6 +29,7 @@
     "test:int": "vitest run --passWithNoTests --config ./vitest.config.integration.ts",
     "test:holds": "vitest run --config ./vitest.config.holds.ts",
     "check:catalogue": "tsx scripts/check-detail-catalogue.ts",
+    "check:deadlines": "tsx scripts/check-deadlines.ts",
     "demo:cache": "tsx scripts/demo-cache-story.ts",
     "ops:dlq": "tsx scripts/ops-dead-letters.ts",
     "keys:generate": "node scripts/generate-dev-keys.mjs",
