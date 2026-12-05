@@ -818,21 +818,23 @@ export class BookingFlowRepository {
     passengerIds: readonly string[];
     tripIds: readonly string[];
   }): Promise<string | null> {
+    // A set-returning function cannot be joined through the query builder: it
+    // quotes the call as a table name. Filter with EXISTS, the way the legs
+    // clause below already does, and pick the overlapping ref in memory.
     const rows = (await this.drafts
       .createQueryBuilder('draft')
-      .select('passenger.ref', 'ref')
-      .innerJoin(
-        "jsonb_array_elements_text(draft.hold_intent->'passengerRefs')",
-        'passenger(ref)',
-        '1 = 1',
-      )
+      .select("draft.hold_intent->'passengerRefs'", 'refs')
       .where('draft.user_id = :userId', { userId: input.userId })
       .andWhere('draft.idempotency_key <> :key', { key: input.idempotencyKey })
       .andWhere('draft.flow_state IN (:...states)', { states: LIVE_STATES })
       .andWhere('(draft.expires_at IS NULL OR draft.expires_at > now())')
-      .andWhere('passenger.ref IN (:...passengerIds)', {
-        passengerIds: input.passengerIds,
-      })
+      .andWhere(
+        `EXISTS (
+           SELECT 1 FROM jsonb_array_elements_text(draft.hold_intent->'passengerRefs') AS ref
+            WHERE ref IN (:...passengerIds)
+         )`,
+        { passengerIds: input.passengerIds },
+      )
       .andWhere(
         `EXISTS (
            SELECT 1 FROM jsonb_array_elements(draft.hold_intent->'legs') AS leg
@@ -841,9 +843,10 @@ export class BookingFlowRepository {
         { tripIds: input.tripIds },
       )
       .limit(1)
-      .getRawMany()) as { ref: string }[];
+      .getRawMany()) as { refs: string[] | null }[];
 
-    return rows[0]?.ref ?? null;
+    const wanted = new Set(input.passengerIds);
+    return rows[0]?.refs?.find((ref) => wanted.has(ref)) ?? null;
   }
 
   async markHoldReleased(id: string, forSaga = false): Promise<void> {

@@ -51,6 +51,18 @@ const STRIPE_SECRET_VALUE_REGEX =
 const CARD_NUMBER_VALUE_REGEX = /^\d[\d -]{10,24}\d$/;
 
 /**
+ * Fields whose value is a long digit string by nature, so the PAN shape above
+ * would reject every legitimate request. An Egyptian National ID is exactly 14
+ * digits, inside the 12-26 the shape matches.
+ *
+ * Safe to exempt because each has a stricter validator of its own:
+ * validateNationalId demands 14 digits with a real century, birth date and
+ * governorate, which no card number satisfies. The key-based rules below still
+ * apply to every field, so card data under a card-shaped name is still refused.
+ */
+const DIGIT_VALUED_KEYS = new Set(['nationalid']);
+
+/**
  * BR-32 & PCI DSS Scope Reduction:
  * No ENR endpoint may receive Primary Account Numbers, CVVs, or raw card data.
  * This guard runs before ValidationPipe to reject any forbidden fields immediately
@@ -83,6 +95,7 @@ export class CardDataSanitizationGuard implements CanActivate {
           /^(?:stripe|paymentintent)/,
           '',
         );
+        const shapeChecked = !DIGIT_VALUED_KEYS.has(normalizedKey);
         const stringValue = typeof value === 'string' ? value : '';
         const numericPan =
           typeof value === 'number' &&
@@ -93,9 +106,9 @@ export class CardDataSanitizationGuard implements CanActivate {
           FORBIDDEN_CARD_KEYS.has(normalizedKey) ||
           FORBIDDEN_CARD_KEYS.has(cardFieldKey) ||
           FORBIDDEN_CARD_KEYS.has(secretFieldKey) ||
-          STRIPE_SECRET_VALUE_REGEX.test(stringValue) ||
-          CARD_NUMBER_VALUE_REGEX.test(stringValue) ||
-          numericPan ||
+          (shapeChecked && STRIPE_SECRET_VALUE_REGEX.test(stringValue)) ||
+          (shapeChecked && CARD_NUMBER_VALUE_REGEX.test(stringValue)) ||
+          (shapeChecked && numericPan) ||
           (normalizedKey === 'setupintentid' &&
             !/^seti_[a-zA-Z0-9]+$/.test(stringValue))
         ) {

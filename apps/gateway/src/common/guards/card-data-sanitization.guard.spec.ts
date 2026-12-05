@@ -106,6 +106,50 @@ describe('CardDataSanitizationGuard', () => {
     }
   });
 
+  // A 14-digit National ID sits inside the PAN shape, so the guard used to
+  // refuse every profile completion and passenger.
+  it('accepts a National ID, which is 14 digits by definition', () => {
+    for (const body of [
+      {
+        fullName: 'Drill Traveller',
+        phoneNumber: '01001234599',
+        nationalId: '28804120123451',
+        profileType: 'Regular',
+        nationality: 'Egyptian',
+      },
+      { fullName: 'Mona Hussein', nationalId: '29009232134567' },
+      // Arabic-Indic digits reach the validator before normalisation.
+      { nationalId: '٢٨٨٠٤١٢٠١٢٣٤٥١' },
+    ]) {
+      expect(guard.canActivate(mockContext(body))).toBe(true);
+    }
+  });
+
+  it('accepts a National ID nested in a passenger list', () => {
+    const ctx = mockContext({
+      passengers: [
+        { fullName: 'A', nationalId: '28804120123451' },
+        { fullName: 'B', nationalId: '29009232134567' },
+      ],
+    });
+    expect(guard.canActivate(ctx)).toBe(true);
+  });
+
+  it('still refuses card data, whatever the National ID exemption allows', () => {
+    for (const body of [
+      // The exemption is by field name, so a PAN under a card name still fails.
+      { cardNumber: '4242424242424242' },
+      { nationalId: '28804120123451', cardNumber: '4242424242424242' },
+      { pan: '4242 4242 4242 4242' },
+      { number: 4242424242424242 },
+      { cvv: '123' },
+      // A bare digit string under any other field keeps the shape check.
+      { reference: '4242424242424242' },
+    ]) {
+      expect(() => guard.canActivate(mockContext(body))).toThrow(HttpException);
+    }
+  });
+
   it('rejects Stripe client secrets used as query, path, or header values', () => {
     const secret = 'seti_123_secret_client_secret';
     for (const request of [
