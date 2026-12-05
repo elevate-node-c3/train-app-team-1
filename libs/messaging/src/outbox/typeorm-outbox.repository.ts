@@ -36,6 +36,7 @@ export class TypeOrmOutboxRepository implements OutboxPort {
       p.correlationId,
       p.producer,
       p.occurredAt,
+      p.traceparent,
     ]);
   }
 

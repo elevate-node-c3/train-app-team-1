@@ -6,6 +6,7 @@ import {
   OnApplicationBootstrap,
 } from '@nestjs/common';
 import { ClsService } from 'nestjs-cls';
+import { context } from '@opentelemetry/api';
 import { CORRELATION_ID_KEY } from '@app/common/correlation/correlation.constants.js';
 import { OUTBOX_DEFAULTS } from '@app/common/config/env.defaults.js';
 import {
@@ -15,6 +16,7 @@ import {
 import { SchemaReadinessGate } from '@app/common/persistence/schema-readiness.gate.js';
 import type { EventEnvelope } from '@app/contracts';
 import { envelopeOf, type OutboxRow } from './outbox-row.js';
+import { traceContextOf } from '../trace-context.js';
 import { relayBackoffMs } from './backoff.js';
 import { TypeOrmOutboxRepository } from './typeorm-outbox.repository.js';
 import { EventPublisherService } from '../publisher/event-publisher.service.js';
@@ -115,7 +117,11 @@ export class OutboxRelayService
     const envelope: EventEnvelope = envelopeOf(row);
     await this.cls.run(async () => {
       this.cls.set(CORRELATION_ID_KEY, envelope.correlationId);
-      await this.publisher.publishConfirmed(envelope);
+      // Publish inside the producing transaction's trace, not the relay tick's,
+      // so the consumer's span joins the request that caused the event.
+      await context.with(traceContextOf(envelope.traceparent), () =>
+        this.publisher.publishConfirmed(envelope),
+      );
     });
   }
 

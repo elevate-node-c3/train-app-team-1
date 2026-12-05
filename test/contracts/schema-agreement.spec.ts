@@ -74,12 +74,23 @@ const notificationDeadLetterDdl = readFileSync(
   'utf8',
 );
 
-/** Every relaying service owns `outbox_event`; each copy must match the shared SQL. */
+/** Columns the shared SQL gained after the table was first created. */
+const traceparentDdl = (service: string): string =>
+  readFileSync(
+    `apps/${service}/src/database/migrations/1798200000001-add-${service}-outbox-traceparent.ts`,
+    'utf8',
+  );
+
+/**
+ * Every relaying service owns `outbox_event`; each copy must match the shared
+ * SQL. A service's schema is its creating migration plus every later one that
+ * alters the table, so additive migrations count as columns it has.
+ */
 const outboxDdls: [string, string][] = [
-  ['identity', identityDdl],
-  ['catalog', catalogOutboxDdl],
-  ['inventory', inventoryOutboxDdl],
-  ['gateway', gatewayDeadLetterDdl],
+  ['identity', identityDdl + traceparentDdl('identity')],
+  ['catalog', catalogOutboxDdl + traceparentDdl('catalog')],
+  ['inventory', inventoryOutboxDdl + traceparentDdl('inventory')],
+  ['gateway', gatewayDeadLetterDdl + traceparentDdl('gateway')],
 ];
 
 /** Every service owns a `dead_letter_message` ledger matching the shared SQL. */
@@ -134,16 +145,22 @@ function tableBody(ddl: string, table: string): string {
   throw new Error(`Unterminated CREATE TABLE for ${table}`);
 }
 
+const COLUMN_TYPES = 'uuid|text|integer|timestamptz|jsonb|boolean|numeric';
+
 function columnsOf(ddl: string, table: string): string[] {
   const columns = new Set<string>();
   for (const line of tableBody(ddl, table).split('\n')) {
     const match = line
       .trim()
-      .match(
-        /^([a-z_][a-z0-9_]*)\s+(?:uuid|text|integer|timestamptz|jsonb|boolean|numeric)\b/,
-      );
+      .match(new RegExp(`^([a-z_][a-z0-9_]*)\\s+(?:${COLUMN_TYPES})\\b`));
     if (match) columns.add(match[1]);
   }
+  // A column added later is one the service has just the same.
+  const added = new RegExp(
+    `ALTER TABLE "?${table}"?\\s+ADD COLUMN(?:\\s+IF NOT EXISTS)?\\s+"?([a-z_][a-z0-9_]*)"?\\s+(?:${COLUMN_TYPES})\\b`,
+    'g',
+  );
+  for (const match of ddl.matchAll(added)) columns.add(match[1]);
   return [...columns];
 }
 

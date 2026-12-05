@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { context, trace } from '@opentelemetry/api';
 import type { EventEnvelope } from '@app/contracts';
 import {
   CLAIM_OUTBOX_SQL,
@@ -102,6 +103,47 @@ function pipelineHarness(
 }
 
 describe('Outbox relay (ADR-0001, ADR-0002)', () => {
+  // Registers the propagator and context manager the relay restores context with.
+  beforeAll(async () => {
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:1';
+    await import('@app/common/tracing/tracing.js');
+  });
+
+  it('publishes inside the trace of the transaction that wrote the event', async () => {
+    const traceId = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const observed: (string | undefined)[] = [];
+    const publish = vi.fn(async () => {
+      observed.push(trace.getSpanContext(context.active())?.traceId);
+    });
+
+    const h = pipelineHarness(1, publish);
+    h.outbox.claimBatch = vi.fn(async () => [
+      rowFrom(
+        appendParams({
+          ...EVENT,
+          traceparent: `00-${traceId}-bbbbbbbbbbbbbbbb-01`,
+        }),
+      ),
+    ]);
+
+    await h.relay.runOnce();
+
+    // Not the relay tick's own trace, and not a fresh one.
+    expect(observed).toEqual([traceId]);
+  });
+
+  it('publishes without a trace when the stored event carries none', async () => {
+    const observed: (string | undefined)[] = [];
+    const publish = vi.fn(async () => {
+      observed.push(trace.getSpanContext(context.active())?.traceId);
+    });
+
+    const h = pipelineHarness(1, publish);
+    await h.relay.runOnce();
+
+    expect(observed).toEqual([undefined]);
+  });
+
   it('bounds parallel confirms and marks the entire confirmed batch once', async () => {
     vi.stubEnv('OUTBOX_PUBLISH_CONCURRENCY', '2');
     const finish: (() => void)[] = [];

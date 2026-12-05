@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { context, trace } from '@opentelemetry/api';
 import type { Channel, ConsumeMessage } from 'amqplib';
 import {
   CLAIM_PROCESSED_EVENT_SQL,
@@ -342,6 +343,40 @@ describe('Event consumer (ADR-0003, ADR-0004, BR-54)', () => {
     expect(h.publishes[0].options.headers['x-death-reason']).toBe(
       'invalid-payload',
     );
+  });
+
+  it('handles the event in the trace of the transaction that produced it', async () => {
+    // Registers the propagator and context manager the restore relies on.
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:1';
+    await import('@app/common/tracing/tracing.js');
+
+    const traceId = 'cccccccccccccccccccccccccccccccc';
+    let observed: string | undefined;
+    const h = harness({
+      handler: {
+        handle: async () => {
+          observed = trace.getSpanContext(context.active())?.traceId;
+          return { status: 'handled' as const };
+        },
+      },
+    });
+
+    await h.consumer.handleMessage(
+      h.sub,
+      // The envelope's trace wins; the fixture's header trace is nonsense.
+      message({
+        content: Buffer.from(
+          JSON.stringify({
+            ...ENVELOPE,
+            traceparent: `00-${traceId}-dddddddddddddddd-01`,
+          }),
+        ),
+      }),
+      h.plainChannel,
+    );
+
+    expect(observed).toBe(traceId);
+    expect(h.markHandled).toHaveBeenCalledWith(ENVELOPE.id);
   });
 
   it('marks skipped results without sending', async () => {

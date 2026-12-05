@@ -1,4 +1,5 @@
 import type { EventEnvelope } from '@app/contracts';
+import { currentTraceparent } from '../trace-context.js';
 
 /** Values bound to `INSERT_OUTBOX_SQL`, in order. */
 export interface OutboxAppendParams {
@@ -10,6 +11,8 @@ export interface OutboxAppendParams {
   correlationId: string;
   producer: string;
   occurredAt: string;
+  /** Trace of the transaction doing the append, for the relay to continue. */
+  traceparent: string | null;
 }
 
 /** A row as the relay sees it, mapped out of the snake_case table. */
@@ -22,6 +25,7 @@ export interface OutboxRow {
   correlationId: string;
   producer: string;
   occurredAt: string;
+  traceparent: string | null;
   publishedAt: string | null;
   attemptCount: number;
   nextAttemptAt: string;
@@ -39,6 +43,7 @@ export function appendParams(envelope: EventEnvelope): OutboxAppendParams {
     correlationId: envelope.correlationId,
     producer: envelope.producer,
     occurredAt: envelope.occurredAt,
+    traceparent: envelope.traceparent ?? currentTraceparent(),
   };
 }
 
@@ -52,6 +57,7 @@ export function rowFrom(params: OutboxAppendParams): OutboxRow {
     correlationId: params.correlationId,
     producer: params.producer,
     occurredAt: params.occurredAt,
+    traceparent: params.traceparent,
     publishedAt: null,
     attemptCount: 0,
     nextAttemptAt: params.occurredAt,
@@ -68,6 +74,7 @@ export function envelopeOf(row: OutboxRow): EventEnvelope {
     correlationId: row.correlationId,
     producer: row.producer,
     payload: row.payload,
+    ...(row.traceparent ? { traceparent: row.traceparent } : {}),
   };
 }
 
@@ -89,6 +96,7 @@ export function fromDbRow(raw: Record<string, unknown>): OutboxRow {
     correlationId: String(raw.correlation_id),
     producer: String(raw.producer),
     occurredAt: toIsoString(raw.occurred_at as Date | string),
+    traceparent: raw.traceparent == null ? null : String(raw.traceparent),
     publishedAt: raw.published_at
       ? toIsoString(raw.published_at as Date | string)
       : null,
