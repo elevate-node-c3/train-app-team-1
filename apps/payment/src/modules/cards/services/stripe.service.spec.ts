@@ -77,6 +77,76 @@ describe('StripeService', () => {
     expect(stripeMock.customers.create).not.toHaveBeenCalled();
   });
 
+  // AC-7: the breaker has to close again, or a recovered Stripe stays shut out.
+  it('probes half-open after the reset window and closes on success', async () => {
+    const stripeMock = (service as any).stripeClient;
+    stripeMock.customers = {
+      create: vi.fn().mockRejectedValue(new Error('Stripe API unreachable')),
+    };
+    mockDataSource.query.mockResolvedValue([]);
+
+    for (let i = 0; i < 5; i++) {
+      await expect(service.getOrCreateCustomer(accountId)).rejects.toBeDefined();
+    }
+
+    // While open, Stripe is not called at all.
+    stripeMock.customers.create.mockClear();
+    await expect(service.getOrCreateCustomer(accountId)).rejects.toMatchObject({
+      code: ErrorCode.DEPENDENCY_UNAVAILABLE,
+    });
+    expect(stripeMock.customers.create).not.toHaveBeenCalled();
+
+    // Past the reset window, one probe is allowed through. Probe with a call
+    // that touches no database, so this tests the breaker and nothing else.
+    (service as any).nextAttempt = Date.now() - 1;
+    const retrieve = vi
+      .fn()
+      .mockResolvedValue({ id: 'pm_1', customer: 'cus_expected' });
+    const detach = vi.fn().mockResolvedValue({ id: 'pm_1' });
+    stripeMock.paymentMethods = { retrieve, detach };
+
+    await expect(
+      service.detachPaymentMethod('pm_1', 'cus_expected'),
+    ).resolves.toBeUndefined();
+
+    // Closed again: Stripe was reached, twice, by the one call.
+    expect(retrieve).toHaveBeenCalledTimes(1);
+    expect(detach).toHaveBeenCalledTimes(1);
+
+    // And a further call still goes straight through.
+    await expect(
+      service.detachPaymentMethod('pm_1', 'cus_expected'),
+    ).resolves.toBeUndefined();
+    expect(retrieve).toHaveBeenCalledTimes(2);
+  });
+
+  it('re-opens when the half-open probe fails, without a second probe', async () => {
+    const stripeMock = (service as any).stripeClient;
+    stripeMock.customers = {
+      create: vi.fn().mockRejectedValue(new Error('Stripe API unreachable')),
+    };
+    mockDataSource.query.mockResolvedValue([]);
+
+    for (let i = 0; i < 5; i++) {
+      await expect(service.getOrCreateCustomer(accountId)).rejects.toBeDefined();
+    }
+
+    (service as any).nextAttempt = Date.now() - 1;
+    stripeMock.customers.create.mockClear();
+
+    // The probe is attempted and fails, so the breaker opens again.
+    await expect(service.getOrCreateCustomer(accountId)).rejects.toMatchObject({
+      code: ErrorCode.DEPENDENCY_UNAVAILABLE,
+    });
+    expect(stripeMock.customers.create).toHaveBeenCalledTimes(1);
+
+    stripeMock.customers.create.mockClear();
+    await expect(service.getOrCreateCustomer(accountId)).rejects.toMatchObject({
+      code: ErrorCode.DEPENDENCY_UNAVAILABLE,
+    });
+    expect(stripeMock.customers.create).not.toHaveBeenCalled();
+  });
+
   it('treats an already detached PaymentMethod as a successful retry', async () => {
     const stripeMock = (service as any).stripeClient;
     const detach = vi.fn();
