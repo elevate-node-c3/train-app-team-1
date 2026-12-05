@@ -96,7 +96,7 @@ export function fromDbRow(raw: Record<string, unknown>): OutboxRow {
     correlationId: String(raw.correlation_id),
     producer: String(raw.producer),
     occurredAt: toIsoString(raw.occurred_at as Date | string),
-    traceparent: raw.traceparent == null ? null : String(raw.traceparent),
+    traceparent: (raw.traceparent as string | null) ?? null,
     publishedAt: raw.published_at
       ? toIsoString(raw.published_at as Date | string)
       : null,

@@ -270,14 +270,22 @@ describe('TA-109 cancellation end-to-end', () => {
     const sent: { to: string }[] = [];
     const emails = { send: async (e: { to: string }) => { sent.push(e); } };
     const recipients = { recipientFor: async () => ({ email: 'traveller@example.com', language: 'en' as const }) };
+    const cancelledReminders: unknown[][] = [];
     const notificationConsumer = new NotificationConsumer(
       recipients as never,
       emails as never,
       // The inbox/push write has its own spec; this assertion is the email.
       { record: async () => true } as never,
+      {
+        cancelRemindersForTicket: async (...args: unknown[]) => {
+          cancelledReminders.push(args);
+        },
+      } as never,
     );
     await expect(notificationConsumer.handle(event)).resolves.toEqual({ status: 'handled' });
     expect(sent).toHaveLength(1);
+    // A cancelled ticket must not keep its reminders (BR-55).
+    expect(cancelledReminders).toHaveLength(1);
     expect(sent[0].to).toBe('traveller@example.com');
   });
 

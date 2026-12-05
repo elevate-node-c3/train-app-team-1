@@ -115,10 +115,12 @@ export function renderTripReminderInboxCopy(
     originStation: { en: string; ar: string };
     destinationStation: { en: string; ar: string };
     departureAt: Date;
+    // Nullable, as the columns are: a ticket can reach a reminder before its
+    // passenger name or seat is known. Rendered as a dash, never as "null".
     passengers: Array<{
-      passengerName: string;
-      coachNumber: number;
-      seatNumber: string;
+      passengerName: string | null;
+      coachNumber: number | null;
+      seatNumber: string | null;
     }>;
     leadHours: 24 | 2;
   },
@@ -148,16 +150,18 @@ export function renderTripReminderInboxCopy(
     minute: '2-digit',
     hourCycle: 'h23',
   }).format(input.departureAt);
+  const shown = (value: string | number | null): string =>
+    value === null ? '—' : String(value);
   const passengersEn = input.passengers
     .map(
       (passenger) =>
-        `${passenger.passengerName} (Coach ${passenger.coachNumber}, Seat ${passenger.seatNumber})`,
+        `${shown(passenger.passengerName)} (Coach ${shown(passenger.coachNumber)}, Seat ${shown(passenger.seatNumber)})`,
     )
     .join(', ');
   const passengersAr = input.passengers
     .map(
       (passenger) =>
-        `${passenger.passengerName} (العربة ${passenger.coachNumber}، المقعد ${passenger.seatNumber})`,
+        `${shown(passenger.passengerName)} (العربة ${shown(passenger.coachNumber)}، المقعد ${shown(passenger.seatNumber)})`,
     )
     .join('، ');
 
