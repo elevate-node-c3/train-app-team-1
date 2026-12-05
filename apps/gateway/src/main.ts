@@ -1,3 +1,5 @@
+// Import first: the SDK patches libraries as they load.
+import '@app/common/tracing/tracing.js';
 import { NestFactory } from '@nestjs/core';
 import { setupApp, validateEnv } from '@app/common';
 import { gatewayEnvSchema } from './config/env.schema.js';

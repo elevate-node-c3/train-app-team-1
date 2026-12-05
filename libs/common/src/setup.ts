@@ -4,6 +4,7 @@ import { ResponseInterceptor } from './envelope/response.interceptor.js';
 import { HttpExceptionFilter } from './envelope/http-exception.filter.js';
 import { ServiceRefusalFilter } from './errors/service-refusal.filter.js';
 import { createValidationPipe } from './envelope/validation-exception.factory.js';
+import { BookingReferenceInterceptor } from './tracing/booking-reference.interceptor.js';
 
 export interface SetupAppOptions {
   /**
@@ -27,7 +28,10 @@ export function setupApp(
 ): void {
   app.useLogger(app.get(Logger));
   app.useGlobalPipes(createValidationPipe());
-  app.useGlobalInterceptors(app.get(ResponseInterceptor));
+  app.useGlobalInterceptors(
+    new BookingReferenceInterceptor(),
+    app.get(ResponseInterceptor),
+  );
   app.useGlobalFilters(
     options.localizesErrors
       ? app.get(HttpExceptionFilter)

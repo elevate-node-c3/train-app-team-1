@@ -5,6 +5,7 @@ import { EnforcePassengerLimitAndTypes1761314900000 } from './1761314900000-enfo
 import { CreateHoldPassengerTripKeys1794764000000 } from './1794764000000-create-hold-passenger-trip-keys.js';
 import { EncryptNationalIds1794765000000 } from './1794765000000-encrypt-national-ids.js';
 import { CreateIdentityDeadLetter1798100000001 } from './1798100000001-create-identity-dead-letter.js';
+import { AddIdentityOutboxTraceparent1798200000001 } from './1798200000001-add-identity-outbox-traceparent.js';
 
 export const migrations = [
   CreateAccountsVerificationCodesOutbox1761314400000,
@@ -14,6 +15,7 @@ export const migrations = [
   CreateHoldPassengerTripKeys1794764000000,
   EncryptNationalIds1794765000000,
   CreateIdentityDeadLetter1798100000001,
+  AddIdentityOutboxTraceparent1798200000001,
 ];
 
 export const IDENTITY_MIGRATIONS = migrations;

@@ -80,7 +80,9 @@ function harness() {
   return { repository, reminders, calls };
 }
 
-function reminderScheduleCalls(calls: Array<{ sql: string }>) {
+function reminderScheduleCalls(
+  calls: Array<{ sql: string; parameters: unknown[] }>,
+) {
   return calls.filter((call) =>
     call.sql.includes('INSERT INTO trip_reminder ('),
   );

@@ -36,6 +36,8 @@ export * from './health/dependency-health.js';
 export * from './health/health-registry.module.js';
 export * from './health/health.module.js';
 export * from './shutdown/graceful-shutdown.service.js';
+// Helpers only. tracing.ts is deliberately absent: importing it starts an SDK.
+export * from './tracing/trace-context.js';
 export * from './persistence/typeorm.config.js';
 export * from './persistence/unit-of-work.port.js';
 export * from './persistence/typeorm-unit-of-work.js';

@@ -137,3 +137,119 @@ describe('BookingFlowRepository.deferSaga', () => {
     expect(Number(last.delay)).toBe(60);
   });
 });
+
+describe('BookingFlowRepository.findPassengerAlreadyBooked', () => {
+  const PASSENGER = randomUUID();
+  const OTHER_PASSENGER = randomUUID();
+  const TRIP = randomUUID();
+  const OTHER_TRIP = randomUUID();
+
+  /** A live draft holding one passenger on one trip. */
+  async function seedDraft(
+    id: string,
+    idempotencyKey: string,
+    userId: string,
+    passengerRefs: string[],
+    tripId: string,
+    flowState: BookingFlowState = 'seats_held',
+  ): Promise<void> {
+    await ds.query(
+      `INSERT INTO booking_draft
+         (id, user_id, flow_state, idempotency_key, hold_intent, expires_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, now() + interval '10 minutes')`,
+      [
+        id,
+        userId,
+        flowState,
+        idempotencyKey,
+        JSON.stringify({ passengerRefs, legs: [{ tripId }] }),
+      ],
+    );
+  }
+
+  // The query used to join a set-returning function, which the query builder
+  // quoted as a table, so every booking submission failed with a 500.
+  it('names the passenger already booked on the same trip', async () => {
+    const userId = randomUUID();
+    await seedDraft(BOOKING, randomUUID(), userId, [PASSENGER], TRIP);
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId,
+        idempotencyKey: randomUUID(),
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBe(PASSENGER);
+  });
+
+  it('picks the overlapping passenger out of a multi-passenger draft', async () => {
+    const userId = randomUUID();
+    await seedDraft(BOOKING, randomUUID(), userId, [OTHER_PASSENGER, PASSENGER], TRIP);
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId,
+        idempotencyKey: randomUUID(),
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBe(PASSENGER);
+  });
+
+  it('allows the same passenger on a different trip', async () => {
+    const userId = randomUUID();
+    await seedDraft(BOOKING, randomUUID(), userId, [PASSENGER], OTHER_TRIP);
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId,
+        idempotencyKey: randomUUID(),
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('ignores the caller its own retry belongs to', async () => {
+    const userId = randomUUID();
+    const key = randomUUID();
+    await seedDraft(BOOKING, key, userId, [PASSENGER], TRIP);
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId,
+        idempotencyKey: key,
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('ignores another traveller holding the same passenger', async () => {
+    await seedDraft(BOOKING, randomUUID(), randomUUID(), [PASSENGER], TRIP);
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId: randomUUID(),
+        idempotencyKey: randomUUID(),
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBeNull();
+  });
+
+  it('ignores a draft that is no longer live', async () => {
+    const userId = randomUUID();
+    await seedDraft(BOOKING, randomUUID(), userId, [PASSENGER], TRIP, 'confirmed');
+
+    await expect(
+      repository.findPassengerAlreadyBooked({
+        userId,
+        idempotencyKey: randomUUID(),
+        passengerIds: [PASSENGER],
+        tripIds: [TRIP],
+      }),
+    ).resolves.toBeNull();
+  });
+});

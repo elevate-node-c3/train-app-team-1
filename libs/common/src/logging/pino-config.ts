@@ -1,5 +1,6 @@
 import type { Params } from 'nestjs-pino';
 import { ClsService } from 'nestjs-cls';
+import { trace } from '@opentelemetry/api';
 import { CORRELATION_ID_KEY } from '../correlation/correlation.constants.js';
 import { redactPii } from './pii-redactor.js';
 
@@ -19,9 +20,13 @@ export function createPinoConfig(
         // time. Per-record lookup also covers gRPC and consumer logs.
         log: ({ req, res, err, ...rest }: Record<string, unknown>) => {
           const correlationId = cls.get<string>(CORRELATION_ID_KEY);
+          // Same per-record lookup as the correlation ID, and for the same
+          // reason: consumers and jobs have no request to bind at start.
+          const traceId = trace.getActiveSpan()?.spanContext().traceId;
           return {
             service: currentService,
             ...(correlationId ? { correlationId } : {}),
+            ...(traceId ? { traceId } : {}),
             // Serializers run later and need live req/res/err objects, including
             // prototype fields such as res.headersSent. Each redacts its own
             // projection; redactPii here would lose those fields.

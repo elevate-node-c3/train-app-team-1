@@ -17,6 +17,12 @@ export interface EventEnvelope<
   occurredAt: string;
   /** Carry tracing in the body too; async work can lose context. */
   correlationId: string;
+  /**
+   * W3C trace context of the transaction that produced the event (§10.C).
+   * Optional: events written before this field existed, and producers running
+   * with tracing disabled, carry none.
+   */
+  traceparent?: string;
   /** Producing service name, e.g. 'identity'. */
   producer: string;
   payload: TPayload;

@@ -36,11 +36,9 @@ describe('paymentEnvSchema', () => {
   });
 
   it('refuses boot when no Stripe publishable key is configured', () => {
-    const {
-      STRIPE_PUBLISHABLE_KEY: _unused,
-      PUBLISHABLE_KEY: _legacy,
-      ...invalid
-    } = validBase;
+    // The base carries only the current name; the schema's legacy
+    // PUBLISHABLE_KEY alternative is absent either way.
+    const { STRIPE_PUBLISHABLE_KEY: _unused, ...invalid } = validBase;
     expect(() =>
       validateEnvOrThrow(paymentEnvSchema, invalid, 'payment'),
     ).toThrowError(/STRIPE_PUBLISHABLE_KEY/);

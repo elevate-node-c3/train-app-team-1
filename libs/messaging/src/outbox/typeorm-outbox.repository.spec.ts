@@ -67,6 +67,8 @@ describe('TypeOrmOutboxRepository', () => {
       EVENT.correlationId,
       EVENT.producer,
       EVENT.occurredAt,
+      // Nothing is being traced in a unit test, so no trace context is stored.
+      null,
     ]);
     expect(h.query).toHaveBeenNthCalledWith(2, INSERT_OUTBOX_BATCH_SQL, [
       JSON.stringify(events.map(appendParams)),

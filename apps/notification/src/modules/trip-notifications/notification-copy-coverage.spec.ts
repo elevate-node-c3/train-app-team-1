@@ -221,6 +221,35 @@ describe('notification copy coverage (BR-56)', () => {
     expect(copy.bodyAr, `${kind} body is not translated`).not.toBe(copy.bodyEn);
   });
 
+  it('never shows a reminder passenger as "null", in either language', () => {
+    // The passenger name, coach and seat columns are all nullable.
+    const copy = renderTripReminderInboxCopy(
+      {
+        bookingReference: 'K7MQ2X',
+        trainNumber: 916,
+        originStation: STATIONS.boarding,
+        destinationStation: STATIONS.alighting,
+        departureAt: new Date('2099-01-10T10:30:00.000Z'),
+        passengers: [
+          { passengerName: null, coachNumber: null, seatNumber: null },
+          { passengerName: 'Omar Khaled', coachNumber: 5, seatNumber: '44' },
+        ],
+        leadHours: 24,
+      },
+      'en',
+    );
+
+    for (const [field, value] of storedFields(copy)) {
+      expect(value, `${field} leaks a missing value`).not.toMatch(
+        /null|undefined|NaN/,
+      );
+    }
+    // Unknown parts read as a dash, and a known passenger still reads normally.
+    expect(copy.bodyEn).toContain('—');
+    expect(copy.bodyAr).toContain('—');
+    expect(copy.bodyEn).toContain('Omar Khaled');
+  });
+
   it.each(NOTIFICATION_KINDS)('%s keeps a lock screen public', (kind) => {
     const copy = COPY_BY_KIND[kind]('en');
     const all = storedFields(copy)

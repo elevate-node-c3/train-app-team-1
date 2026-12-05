@@ -10,6 +10,8 @@ import {
 } from '@nestjs/common';
 import type { Request } from 'express';
 import type Stripe from 'stripe';
+import { context } from '@opentelemetry/api';
+import { traceContextOf, withBookingReference } from '@app/common';
 import { StripeService } from '../services/stripe.service.js';
 import { SavedCardsService } from '../services/saved-cards.service.js';
 import { ChargeWebhookService } from '../../charges/services/charge-webhook.service.js';
@@ -53,17 +55,42 @@ export class StripeWebhookController {
       throw new BadRequestException('Webhook signature verification failed');
     }
 
-    if (event.type.startsWith('payment_intent.')) {
-      // The charge inbox earns the 2xx; the saga decision happens after.
-      await this.chargeWebhooks.record(event);
-    } else if (
-      event.type.startsWith('refund.') ||
-      event.type === 'charge.refunded'
-    ) {
-      await this.refundWebhooks.record(event);
-    } else {
-      await this.savedCardsService.handleWebhookEvent(event);
-    }
-    return { received: true };
+    // Stripe calls us on a fresh connection, so this request starts its own
+    // trace. Rejoin the trace that created the intent, which travelled there
+    // in the object's metadata (TA-116).
+    const metadata = metadataOf(event);
+    return context.with(
+      traceContextOf(metadata.traceparent),
+      () =>
+        withBookingReference(metadata.bookingReference, async () => {
+          if (event.type.startsWith('payment_intent.')) {
+            // The charge inbox earns the 2xx; the saga decision happens after.
+            await this.chargeWebhooks.record(event);
+          } else if (
+            event.type.startsWith('refund.') ||
+            event.type === 'charge.refunded'
+          ) {
+            await this.refundWebhooks.record(event);
+          } else {
+            await this.savedCardsService.handleWebhookEvent(event);
+          }
+          return { received: true };
+        }),
+    );
   }
+}
+
+/** Only the two keys we put there; everything else stays out of telemetry. */
+function metadataOf(event: Stripe.Event): {
+  traceparent?: string;
+  bookingReference?: string;
+} {
+  const object = event.data?.object as
+    | { metadata?: Record<string, string> }
+    | undefined;
+  const metadata = object?.metadata ?? {};
+  return {
+    traceparent: metadata.traceparent,
+    bookingReference: metadata.bookingReference,
+  };
 }

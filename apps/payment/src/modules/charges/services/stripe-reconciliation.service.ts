@@ -45,6 +45,12 @@ export const BOOKING_RECONCILIATION_CLIENT = Symbol(
 );
 export const RECONCILE_TUNING_OPTIONS = Symbol('RECONCILE_TUNING_OPTIONS');
 
+/**
+ * An operator or job waits on reconciliation, not a traveller, so it may ask
+ * booking for a whole-booking snapshot far more patiently than a request would.
+ */
+export const RECONCILE_BOOKING_DEADLINE_MS = 15_000;
+
 export interface ReconcileTuningOptions {
   lockRetryMs?: number;
   manualWaitTimeoutMs?: number;
@@ -151,7 +157,8 @@ export class StripeReconciliationService {
       correlationId: input.correlationId,
     });
 
-    const deadlineMs = this.options?.bookingGrpcDeadlineMs ?? 15_000;
+    const deadlineMs =
+      this.options?.bookingGrpcDeadlineMs ?? RECONCILE_BOOKING_DEADLINE_MS;
 
     // ------------------------------------------------------------------
     // PHASE 1: Fetch ALL Stripe & local & Booking truth before repairing!

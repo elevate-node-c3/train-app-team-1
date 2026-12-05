@@ -10,6 +10,7 @@ import { CreateRefunds1797800000001 } from './1797800000001-create-refunds.js';
 import { RefundSourceAndRateLimit1798000000004 } from './1798000000004-refund-source-and-rate-limit.js';
 import { CreatePaymentDeadLetter1798100000001 } from './1798100000001-create-payment-dead-letter.js';
 import { CreateReconciliationTables1798100000002 } from './1798100000002-create-reconciliation-tables.js';
+import { AddPaymentOutboxTraceparent1798200000001 } from './1798200000001-add-payment-outbox-traceparent.js';
 
 export const migrations: (new () => MigrationInterface)[] = [
   CreatePaymentCharges1795000000001,
@@ -22,4 +23,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   RefundSourceAndRateLimit1798000000004,
   CreatePaymentDeadLetter1798100000001,
   CreateReconciliationTables1798100000002,
+  AddPaymentOutboxTraceparent1798200000001,
 ];

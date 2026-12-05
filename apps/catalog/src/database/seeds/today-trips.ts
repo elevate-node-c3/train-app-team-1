@@ -1,8 +1,17 @@
-import { addCivilDays, cairoToday } from '@app/contracts';
+import {
+  addCivilDays,
+  cairoToday,
+  type TripPublishedStopV1,
+} from '@app/contracts';
 import { DataSource } from 'typeorm';
 
 import { seedDatabaseUrlFromEnv } from '../../config/database-settings.js';
-import { SEARCH_FIXTURE, SEARCH_FIXTURE_IDS as IDS } from './search-fixture.js';
+import { buildTripPublished } from '../../modules/trips/trip-events.factory.js';
+import {
+  SEARCH_FIXTURE,
+  SEARCH_FIXTURE_IDS as IDS,
+  SEARCH_FIXTURE_TRAIN_NUMBERS,
+} from './search-fixture.js';
 
 /**
  * E2e uses the real clock, so place trips inside today's booking window rather
@@ -109,6 +118,93 @@ async function insert(
     `INSERT INTO ${table} (${columns.join(', ')}) VALUES ${placeholders}
      ON CONFLICT (id) DO NOTHING`,
     rows.flat(),
+  );
+}
+
+/**
+ * Seeded trips are written straight into catalog, so inventory never heard of
+ * them and a hold on one was refused with RESOURCE_NOT_FOUND. Publish the same
+ * trip.published the real path publishes, through the outbox, so the relay
+ * delivers it and inventory builds its seats.
+ *
+ * Fixed event IDs keep a rerun idempotent: the insert ignores the conflict, and
+ * a consumer that already handled the ID skips it.
+ */
+async function publishTrip(
+  source: DataSource,
+  input: {
+    eventId: string;
+    tripId: string;
+    trainId: string;
+    trainNumber: number;
+    trainTypeId: string;
+    serviceDate: string;
+    stops: TripPublishedStopV1[];
+  },
+): Promise<void> {
+  const snapshot = SEARCH_FIXTURE.datedTrips.find(
+    (trip) => trip.id === IDS.trips.mainLine,
+  )!.compositionSnapshot;
+  const trainType = SEARCH_FIXTURE.trainTypes.find(
+    (type) => type.id === input.trainTypeId,
+  )!;
+
+  const event = buildTripPublished({
+    eventId: input.eventId,
+    correlationId: input.eventId,
+    occurredAt: new Date(),
+    payload: {
+      tripId: input.tripId,
+      trainId: input.trainId,
+      trainNumber: input.trainNumber,
+      trainType: {
+        id: trainType.id,
+        nameEn: trainType.nameEn,
+        nameAr: trainType.nameAr,
+      },
+      serviceDate: input.serviceDate,
+      timetableVersion: 1,
+      // Every seat on the train, not per class, so coaches sharing a class
+      // are not counted twice.
+      capacity: snapshot.reduce(
+        (total, coach) =>
+          total +
+          coach.coachLayout.rows.reduce(
+            (seats, row) => seats + row.leftSeats.length + row.rightSeats.length,
+            0,
+          ),
+        0,
+      ),
+      stops: input.stops,
+      coaches: snapshot,
+    },
+  });
+
+  await insert(
+    source,
+    'outbox_event',
+    [
+      'id',
+      'event_type',
+      'event_version',
+      'routing_key',
+      'payload',
+      'correlation_id',
+      'producer',
+      'occurred_at',
+    ],
+    [
+      [
+        event.id,
+        event.type,
+        event.version,
+        event.type,
+        JSON.stringify(event.payload),
+        event.correlationId,
+        event.producer,
+        event.occurredAt,
+      ],
+    ],
   );
 }
 
@@ -313,6 +409,21 @@ async function insertDatedTrips(
       departure === null ? null : at(departure),
     ]),
   );
+
+  await publishTrip(source, {
+    eventId: e2eUuid(95, 1),
+    tripId,
+    trainId: IDS.trains.mainLine,
+    trainNumber: SEARCH_FIXTURE_TRAIN_NUMBERS.mainLine,
+    trainTypeId: IDS.trainTypes.express,
+    serviceDate,
+    stops: schedule.map(([stationId, arrival, departure], index) => ({
+      stationId,
+      position: index + 1,
+      arrivalAt: arrival === null ? null : at(arrival).toISOString(),
+      departureAt: departure === null ? null : at(departure).toISOString(),
+    })),
+  });
 }
 
 /**
@@ -367,6 +478,20 @@ async function insertFilterPairTrips(
       [e2eUuid(83, 3), tripId, IDS.stations.ramsis, 3, at('13:00'), null],
     ],
   );
+
+  await publishTrip(source, {
+    eventId: e2eUuid(95, 2),
+    tripId,
+    trainId: IDS.trains.overnight,
+    trainNumber: SEARCH_FIXTURE_TRAIN_NUMBERS.overnight,
+    trainTypeId: IDS.trainTypes.sleeper,
+    serviceDate,
+    stops: [
+      { stationId: IDS.stations.tanta, position: 1, arrivalAt: null, departureAt: at('10:00').toISOString() },
+      { stationId: IDS.stations.banha, position: 2, arrivalAt: at('11:00').toISOString(), departureAt: at('11:05').toISOString() },
+      { stationId: IDS.stations.ramsis, position: 3, arrivalAt: at('13:00').toISOString(), departureAt: null },
+    ],
+  });
 
   await insert(
     source,

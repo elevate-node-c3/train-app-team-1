@@ -12,6 +12,9 @@ const SERVICES = [
 ] as const;
 const INFRA = ['postgres', 'redis', 'rabbitmq', 'mailpit'] as const;
 const ONE_SHOT = ['seeder'] as const;
+// Jaeger is infra that nothing waits for, so it carries no healthcheck: a
+// service must boot and serve with tracing unreachable (TA-116).
+const TELEMETRY = ['jaeger'] as const;
 
 // Resolve YAML merge keys like Compose; otherwise `<<` stays a literal key
 // and config from the shared x-service anchor appears missing.
@@ -89,9 +92,23 @@ describe('compose infrastructure', () => {
 describe('compose services', () => {
   it('defines all seven services, the seeder and no extras', () => {
     const defined = Object.keys(compose.services).filter(
-      (n) => !INFRA.includes(n as any) && !ONE_SHOT.includes(n as any),
+      (n) =>
+        !INFRA.includes(n as any) &&
+        !ONE_SHOT.includes(n as any) &&
+        !TELEMETRY.includes(n as any),
     );
     expect(defined.sort()).toEqual([...SERVICES].sort());
+  });
+
+  // Tracing must never gate a boot or a request, so no service may wait on it.
+  it('lets every service start without Jaeger', () => {
+    expect(compose.services.jaeger).toBeDefined();
+    expect(compose.services.jaeger.healthcheck).toBeUndefined();
+    for (const name of SERVICES) {
+      expect(Object.keys(compose.services[name].depends_on)).not.toContain(
+        'jaeger',
+      );
+    }
   });
 
   it('keeps the seeder as an opt-in one-shot', () => {
@@ -144,11 +161,16 @@ describe('compose services', () => {
     expect(published).toEqual(['gateway']);
   });
 
-  it('exposes nothing to the host beyond the gateway and the two dev UIs', () => {
+  it('exposes nothing to the host beyond the gateway and the three dev UIs', () => {
     const publishing = Object.keys(compose.services).filter(
       (n) => compose.services[n].ports?.length,
     );
-    expect(publishing.sort()).toEqual(['gateway', 'mailpit', 'rabbitmq']);
+    expect(publishing.sort()).toEqual([
+      'gateway',
+      'jaeger',
+      'mailpit',
+      'rabbitmq',
+    ]);
   });
 
   // Let developers change colliding host ports without editing Compose.

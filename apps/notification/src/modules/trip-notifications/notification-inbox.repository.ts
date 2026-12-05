@@ -18,38 +18,10 @@ import { DevicePushTokenEntity } from './entities/device-push-token.entity.js';
 import { NotificationInboxEntity } from './entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from './entities/push-delivery.entity.js';
 import { TripReminderEntity } from './entities/trip-reminder.entity.js';
+import type { ReminderDispatchSnapshot } from './reminder-dispatch.types.js';
 
 /** BR-53 asks for both leads; each leg and lead gets its own row. */
 const REMINDER_LEAD_HOURS = [24, 2] as const;
-
-export interface ReminderPassenger {
-  ticketId: string;
-  passengerRef: string | null;
-  passengerName: string | null;
-  coachNumber: number | null;
-  seatNumber: string | null;
-}
-
-export interface ReminderDispatchSnapshot {
-  id: string;
-  bookingReference: string;
-  bookingCode: string | null;
-  tripId: string;
-  accountId: string;
-  boardingStationId: string;
-  destinationStationId: string;
-  trainNumber: number | null;
-  scheduledDepartureAt: Date;
-  effectiveDepartureAt: Date;
-  remindAt: Date;
-  leadHours: 24 | 2;
-  attempts: number;
-  originNameEn: string | null;
-  originNameAr: string | null;
-  destinationNameEn: string | null;
-  destinationNameAr: string | null;
-  passengers: ReminderPassenger[];
-}
 
 @Injectable()
 export class NotificationInboxRepository {
