@@ -17,7 +17,10 @@ import {
 import { consumerTopology, declareTopology } from '../amqp-topology.js';
 import { messageOf } from '../error-message.js';
 import { withTimeout } from '../with-timeout.js';
-import { traceContextOf } from '../trace-context.js';
+import {
+  traceContextOf,
+  withBookingReference,
+} from '@app/common/tracing/trace-context.js';
 import {
   claimLeaseSeconds,
   handlerTimeoutMs,
@@ -37,6 +40,15 @@ import {
   PROCESSED_EVENT_STORE,
   type ProcessedEventStorePort,
 } from './processed-event.port.js';
+
+/** Most booking-related events name their booking; a few carry none. */
+function bookingReferenceOf(envelope: EventEnvelope): string | undefined {
+  const payload = envelope.payload as Record<string, unknown> | null;
+  const reference = payload?.bookingReference;
+  return typeof reference === 'string' && reference.length > 0
+    ? reference
+    : undefined;
+}
 
 /**
  * Claim, handle, then acknowledge; never acknowledge before side effects finish.
@@ -234,9 +246,13 @@ export class EventConsumerService
         // producing transaction wrote, so the handler joins that trace even
         // when a broker hop loses the headers.
         return context.with(traceContextOf(envelope.traceparent), () =>
-          withTimeout(
-            subscription.handler.handle(envelope, attempt as number),
-            handlerTimeoutMs(),
+          // Baggage does not cross the broker, so the reference is read back
+          // from the payload here rather than in every handler.
+          withBookingReference(bookingReferenceOf(envelope), () =>
+            withTimeout(
+              subscription.handler.handle(envelope, attempt as number),
+              handlerTimeoutMs(),
+            ),
           ),
         );
       });

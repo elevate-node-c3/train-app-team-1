@@ -4,6 +4,7 @@ import Stripe from 'stripe';
 import { v4 as uuid } from 'uuid';
 import { DataSource } from 'typeorm';
 import { ErrorCode } from '@app/contracts';
+import { currentTraceparent } from '@app/common';
 import { PaymentError } from '../../charges/payment-error.js';
 import type { PaymentIntentSnapshot } from '../../charges/types/payment-intent.types.js';
 import {
@@ -304,6 +305,11 @@ export class StripeService {
     paymentMethodId: string;
     idempotencyKey: string;
   }): Promise<PaymentIntentSnapshot> {
+    // Stripe's webhook arrives as a brand-new request, so the trace that
+    // created the intent travels with the intent to be linked back to
+    // (TA-116). Omitted when nothing is traced: Stripe rejects a null value.
+    const traceparent = currentTraceparent();
+
     const intent = await this.executeWithBreaker(async () => {
       const created = await this.stripeClient.paymentIntents.create(
         {
@@ -313,6 +319,7 @@ export class StripeService {
           metadata: {
             bookingReference: input.bookingReference,
             paymentReference: input.paymentReference,
+            ...(traceparent ? { traceparent } : {}),
           },
           automatic_payment_methods: {
             enabled: true,

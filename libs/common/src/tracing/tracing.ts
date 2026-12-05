@@ -1,6 +1,8 @@
 import { NodeSDK } from '@opentelemetry/sdk-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
+import { BatchSpanProcessor } from '@opentelemetry/sdk-trace';
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
+import { BookingReferenceSpanProcessor } from './trace-context.js';
 
 /**
  * Import this before any instrumented library: the instrumentations patch on
@@ -18,11 +20,19 @@ const sdk =
     ? undefined
     : new NodeSDK({
         serviceName: process.env.APP ?? 'unknown',
-        traceExporter: new OTLPTraceExporter({
-          url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'http://jaeger:4318'}/v1/traces`,
-          // Never let a retrying exporter outlive the shutdown it is racing.
-          timeoutMillis: 5_000,
-        }),
+        // Stamping the booking reference must happen before the batch queues
+        // the span, so the processors are listed rather than left to the
+        // traceExporter shorthand.
+        spanProcessors: [
+          new BookingReferenceSpanProcessor(),
+          new BatchSpanProcessor({
+            exporter: new OTLPTraceExporter({
+              url: `${process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? 'http://jaeger:4318'}/v1/traces`,
+              // Never let a retrying exporter outlive the shutdown it races.
+              timeoutMillis: 5_000,
+            }),
+          }),
+        ],
         instrumentations: [
           getNodeAutoInstrumentations({
             // Probes land every few seconds and would bury real bookings.

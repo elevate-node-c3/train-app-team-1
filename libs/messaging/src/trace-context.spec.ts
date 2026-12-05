@@ -2,7 +2,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { context, trace } from '@opentelemetry/api';
 import type { EventEnvelope } from '@app/contracts';
 import { appendParams, envelopeOf, rowFrom } from './outbox/outbox-row.js';
-import { currentTraceparent, traceContextOf } from './trace-context.js';
+import { currentTraceparent, traceContextOf } from '@app/common/tracing/trace-context.js';
 
 const EVENT: EventEnvelope = {
   id: '11111111-1111-4111-8111-111111111111',

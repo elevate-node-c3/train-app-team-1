@@ -1,5 +1,5 @@
 import type { EventEnvelope } from '@app/contracts';
-import { currentTraceparent } from '../trace-context.js';
+import { currentTraceparent } from '@app/common/tracing/trace-context.js';
 
 /** Values bound to `INSERT_OUTBOX_SQL`, in order. */
 export interface OutboxAppendParams {

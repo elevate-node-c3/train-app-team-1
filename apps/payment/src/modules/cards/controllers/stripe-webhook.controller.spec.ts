@@ -36,6 +36,79 @@ describe('StripeWebhookController', () => {
     expect(handleWebhookEvent).not.toHaveBeenCalled();
   });
 
+  it('rejoins the trace that created the intent, and names the booking', async () => {
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:1';
+    await import('@app/common/tracing/tracing.js');
+    const { context, propagation, trace } = await import('@opentelemetry/api');
+    const { BOOKING_REFERENCE_ATTRIBUTE } = await import('@app/common');
+
+    const traceId = 'eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee';
+    const charged = {
+      type: 'payment_intent.succeeded',
+      data: {
+        object: {
+          id: 'pi_test',
+          metadata: {
+            bookingReference: 'ENR-5',
+            traceparent: `00-${traceId}-ffffffffffffffff-01`,
+          },
+        },
+      },
+    } as unknown as Stripe.Event;
+
+    let observed: { traceId?: string; reference?: string } = {};
+    const controller = new StripeWebhookController(
+      { constructEvent: () => charged } as unknown as StripeService,
+      { handleWebhookEvent: vi.fn() } as unknown as SavedCardsService,
+      {
+        record: async () => {
+          observed = {
+            traceId: trace.getSpanContext(context.active())?.traceId,
+            reference: propagation
+              .getActiveBaggage()
+              ?.getEntry(BOOKING_REFERENCE_ATTRIBUTE)?.value,
+          };
+        },
+      } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
+    );
+
+    await expect(
+      controller.handleStripeWebhook(
+        { rawBody: Buffer.from('{}') } as never,
+        'valid-signature',
+      ),
+    ).resolves.toEqual({ received: true });
+
+    // Stripe's delivery is a new request; the work still belongs to the
+    // booking's original trace.
+    expect(observed.traceId).toBe(traceId);
+    expect(observed.reference).toBe('ENR-5');
+  });
+
+  it('still records an event whose metadata carries no trace', async () => {
+    const record = vi.fn();
+    const controller = new StripeWebhookController(
+      {
+        constructEvent: () => ({
+          type: 'payment_intent.succeeded',
+          data: { object: { id: 'pi_test', metadata: {} } },
+        }),
+      } as unknown as StripeService,
+      { handleWebhookEvent: vi.fn() } as unknown as SavedCardsService,
+      { record } as unknown as ChargeWebhookService,
+      { record: vi.fn() } as unknown as RefundWebhookService,
+    );
+
+    await expect(
+      controller.handleStripeWebhook(
+        { rawBody: Buffer.from('{}') } as never,
+        'valid-signature',
+      ),
+    ).resolves.toEqual({ received: true });
+    expect(record).toHaveBeenCalledTimes(1);
+  });
+
   it('lets processing failures propagate so Stripe can retry delivery', async () => {
     const processingError = new Error('payment database unavailable');
     const constructEvent = vi.fn().mockReturnValue(event);

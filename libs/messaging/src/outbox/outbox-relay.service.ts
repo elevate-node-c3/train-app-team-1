@@ -16,7 +16,7 @@ import {
 import { SchemaReadinessGate } from '@app/common/persistence/schema-readiness.gate.js';
 import type { EventEnvelope } from '@app/contracts';
 import { envelopeOf, type OutboxRow } from './outbox-row.js';
-import { traceContextOf } from '../trace-context.js';
+import { traceContextOf } from '@app/common/tracing/trace-context.js';
 import { relayBackoffMs } from './backoff.js';
 import { TypeOrmOutboxRepository } from './typeorm-outbox.repository.js';
 import { EventPublisherService } from '../publisher/event-publisher.service.js';
