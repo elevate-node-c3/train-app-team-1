@@ -105,7 +105,7 @@ services:
 
   # No service depends on Jaeger: tracing must never gate a boot or a request.
   jaeger:
-    image: jaegertracing/all-in-one:1.62
+    image: jaegertracing/all-in-one:1.62.0
     restart: unless-stopped
     environment:
       COLLECTOR_OTLP_ENABLED: 'true'

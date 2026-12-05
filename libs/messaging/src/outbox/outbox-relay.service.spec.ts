@@ -6,6 +6,7 @@ import {
   OutboxRelayService,
   appendParams,
   envelopeOf,
+  relayBackoffCeilingMs,
   relayBackoffMs,
   rowFrom,
 } from '@app/messaging';
@@ -193,8 +194,12 @@ describe('Outbox relay (ADR-0001, ADR-0002)', () => {
       h.transaction,
       h.ids[1],
       'AMQP mandatory return 312 NO_ROUTE',
-      250,
+      expect.any(Number) as unknown as number,
     );
+    // Jittered, so bounded by the first attempt's ceiling rather than equal to it.
+    const [, , , delayMs] = h.outbox.recordFailure.mock.calls[0];
+    expect(delayMs).toBeGreaterThan(0);
+    expect(delayMs).toBeLessThanOrEqual(relayBackoffCeilingMs(1));
   });
 
   it.each(['0', '65', 'NaN', '2.5'])(
@@ -306,7 +311,9 @@ describe('Outbox relay (ADR-0001, ADR-0002)', () => {
     expect(id).toBe(EVENT.id);
     expect(message).toBe('broker rejected the publish');
     expect(message).not.toContain((EVENT.payload as { code: string }).code);
-    expect(retryDelayMs).toBe(relayBackoffMs(1));
+    // Jittered, so a range rather than the exact ceiling.
+    expect(retryDelayMs).toBeGreaterThan(0);
+    expect(retryDelayMs).toBeLessThanOrEqual(relayBackoffCeilingMs(1));
   });
 
   it('never stores the payload in last_error', async () => {
@@ -374,7 +381,7 @@ describe('Outbox relay (ADR-0001, ADR-0002)', () => {
       transaction,
       EVENT.id,
       'AMQP mandatory return 312 NO_ROUTE',
-      250,
+      expect.any(Number) as unknown as number,
     );
     expect(markPublished).toHaveBeenCalledWith(transaction, [EVENT.id]);
   });
@@ -560,9 +567,33 @@ describe('Outbox relay (ADR-0001, ADR-0002)', () => {
   });
 
   it('backs off from 250ms to a 5s cap', () => {
-    expect(relayBackoffMs(1)).toBe(250);
-    expect(relayBackoffMs(2)).toBe(500);
-    expect(relayBackoffMs(10)).toBe(5000);
+    // random() === 0 keeps the whole delay, so these are the ceilings.
+    const noJitter = () => 0;
+    expect(relayBackoffMs(1, noJitter)).toBe(250);
+    expect(relayBackoffMs(2, noJitter)).toBe(500);
+    expect(relayBackoffMs(10, noJitter)).toBe(5000);
+    expect(relayBackoffCeilingMs(10)).toBe(5000);
+  });
+
+  it('jitters downward only, so the delivery budget still holds', () => {
+    for (const attempt of [1, 2, 5, 10]) {
+      const ceiling = relayBackoffCeilingMs(attempt);
+      // Full jitter halves it; nothing ever waits longer than the ceiling.
+      expect(relayBackoffMs(attempt, () => 1)).toBe(Math.round(ceiling / 2));
+      for (const r of [0, 0.25, 0.5, 0.75, 1]) {
+        const delay = relayBackoffMs(attempt, () => r);
+        expect(delay).toBeLessThanOrEqual(ceiling);
+        expect(delay).toBeGreaterThan(0);
+      }
+    }
+  });
+
+  it('spreads relays that failed on the same tick', () => {
+    // The edge case jitter exists for: every instance retrying at once.
+    const delays = new Set(
+      Array.from({ length: 50 }, () => relayBackoffMs(10)),
+    );
+    expect(delays.size).toBeGreaterThan(1);
   });
 
   it('does no I/O in the constructor', () => {
