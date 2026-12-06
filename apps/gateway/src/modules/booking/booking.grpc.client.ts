@@ -25,8 +25,17 @@ import {
  * Checkout holds seats and starts a charge, so it waits longer than a search
  * but still bounded: a stopped booking service must return a retryable error
  * rather than hang the request.
+ *
+ * 12s, not 6s: holds on one trip serialise behind
+ * `excl_seat_occupation_overlap`, so under contention the queue is the latency.
+ * The TA-117 runs measured 6.6s at 200 simultaneous holds and 7.9s at 400, so
+ * at 6s the gateway gave up on work that then completed anyway and the loser
+ * got a 5xx instead of SEAT_TAKEN. A late honest answer beats a wrong one.
+ *
+ * shortcut: covers roughly 400-way contention on one trip, no more; past that
+ * the answer is admission control, not a longer wait.
  */
-export const BOOKING_REQUEST_TIMEOUT_MS = 6_000;
+export const BOOKING_REQUEST_TIMEOUT_MS = 12_000;
 
 /** Give the gRPC deadline a moment to fire before rxjs gives up on it. */
 const TIMEOUT_GRACE_MS = 250;

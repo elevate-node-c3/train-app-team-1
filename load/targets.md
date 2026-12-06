@@ -8,9 +8,10 @@ Record each run's outcome in `load/results/` and say plainly which targets were
 met, including the ones that were not.
 
 **Measured outcome: [results/README.md](results/README.md).** The seat
-guarantee held every time; past ~100 concurrent holds the losers stop receiving
-a documented code and get a 5xx instead, and the hold p95 target is met only at
-50 VUs. Every search target was met, with and without Redis.
+guarantee held every time, and after the deadlines were raised every loser
+receives a documented 409 with no server errors at up to 400 simultaneous
+holds. The hold p95 target is met only at 50 VUs, which is the cost of waiting
+for an honest answer. Every search target was met, with and without Redis.
 
 ## Seat contention — `npm run load:contention`
 

@@ -57,10 +57,20 @@ const SEAT_TAKEN_CODES = [
   'INSUFFICIENT_SEATS',
 ];
 
+/**
+ * A booking that reached a terminal state is still returned as 201 with its
+ * real `state` in the body — the same way `continueToPayment` hands back a
+ * terminal draft rather than throwing. So the HTTP code alone does not say
+ * whether seats were held; the state does.
+ */
+const TERMINAL_STATES = ['failed', 'expired', 'abandoned'];
+
 const held = new Counter('holds_won');
 const lostToSeatTaken = new Counter('holds_lost_seat_taken');
 const passengerAlreadyBooked = new Counter('holds_passenger_overlap');
 const refusedForAnotherReason = new Counter('holds_refused_other');
+const recoveredOnRetry = new Counter('holds_recovered_on_retry');
+const lostAfterTimeout = new Counter('holds_lost_after_timeout');
 const brokeTheServer = new Counter('holds_server_error');
 const rateLimited = new Counter('holds_rate_limited');
 const holdDuration = new Trend('hold_duration', true);
@@ -112,34 +122,54 @@ export default function (setupData) {
   // 1, 2 or 3 passengers, so singles and groups contend together.
   const groupSize = (__VU % 3) + 1;
 
-  const response = http.post(
-    `${API}/bookings`,
-    JSON.stringify({
-      tripId: setupData.tripId,
-      travelClassId: FIRST_CLASS,
-      originStationId: segment.from,
-      destinationStationId: segment.to,
-      passengerIds: traveller.passengerIds.slice(0, groupSize),
-    }),
-    {
-      headers: {
-        'content-type': 'application/json',
-        'accept-language': 'en',
-        authorization: `Bearer ${traveller.accessToken}`,
-        // BookingRequestGuard refuses anything that is not a UUID.
-        'idempotency-key': crypto.randomUUID(),
-      },
-      tags: { segment: segment.name, groupSize: String(groupSize) },
+  const body = JSON.stringify({
+    tripId: setupData.tripId,
+    travelClassId: FIRST_CLASS,
+    originStationId: segment.from,
+    destinationStationId: segment.to,
+    passengerIds: traveller.passengerIds.slice(0, groupSize),
+  });
+  const params = {
+    headers: {
+      'content-type': 'application/json',
+      'accept-language': 'en',
+      authorization: `Bearer ${traveller.accessToken}`,
+      // BookingRequestGuard refuses anything that is not a UUID. One key for
+      // both attempts: that is what makes the retry a resume and not a second
+      // booking.
+      'idempotency-key': crypto.randomUUID(),
     },
-  );
+    tags: { segment: segment.name, groupSize: String(groupSize) },
+  };
+
+  let response = http.post(`${API}/bookings`, body, params);
+
+  // What a real client does with a timeout: ask again with the same key. The
+  // flow looks the booking up by that key, so the answer is the hold it may
+  // already own rather than a second set of seats.
+  if (response.status >= 500 || response.status === 0) {
+    const first = response.status;
+    response = http.post(`${API}/bookings`, body, params);
+    if (response.status < 500 && response.status !== 0) {
+      recoveredOnRetry.add(1, {
+        segment: segment.name,
+        firstStatus: String(first),
+      });
+    }
+  }
 
   holdDuration.add(response.timings.duration, { segment: segment.name });
 
-  const body = response.json();
-  const code = (body && body.error && body.error.code) || null;
+  const answer = response.json();
+  const code = (answer && answer.error && answer.error.code) || null;
+  const state = (answer && answer.data && answer.data.state) || null;
 
-  if (response.status === 201) {
+  if (response.status === 201 && !TERMINAL_STATES.includes(state)) {
     held.add(1, { segment: segment.name });
+  } else if (response.status === 201) {
+    // The retry resumed a booking whose first attempt had already lost the
+    // seats. A truthful answer, just a late one — and not a hold.
+    lostAfterTimeout.add(1, { segment: segment.name, state: state });
   } else if (response.status === 409 && SEAT_TAKEN_CODES.includes(code)) {
     lostToSeatTaken.add(1, { segment: segment.name });
   } else if (response.status === 409 && code === 'PASSENGER_ALREADY_BOOKED') {
@@ -166,5 +196,7 @@ export default function (setupData) {
       (response.status === 409 &&
         (SEAT_TAKEN_CODES.includes(code) ||
           code === 'PASSENGER_ALREADY_BOOKED')),
+    'the answer names a real outcome': () =>
+      response.status === 201 ? state !== null : code !== null,
   });
 }

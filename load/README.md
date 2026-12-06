@@ -89,11 +89,19 @@ carry `SEAT_TAKEN`, `SEAT_ALREADY_TAKEN` or `INSUFFICIENT_SEATS` as a 409. A
 counts `PASSENGER_ALREADY_BOOKED`, which is also correct and is expected on a
 rerun inside the hold TTL.
 
-**It does not pass at 400 VUs.** Past about 100 concurrent holds the losers get
-a 5xx instead of a documented code, because the hold path serialises on the
-trip's seats and the queue outlives the gateway's 6-second booking deadline.
-See [results/README.md](results/README.md) — that is a finding, not a flaky
-run, so do not lower the VU count to make it green.
+On a 5xx the script retries once with the **same** idempotency key, because
+that is what a real client does: the flow looks the submission up by that key
+and hands back the booking it already made rather than holding a second set of
+seats. `holds_recovered_on_retry` counts the times that rescued an answer.
+
+A 201 is only counted as a hold when the booking's `state` is not terminal. A
+resumed draft that had already lost its seats comes back as 201 with
+`state: failed`, counted as `holds_lost_after_timeout` — truthful, but not a
+hold. Do not read the HTTP code alone.
+
+The hold p95 target is met only at 50 VUs. That is expected and is not a
+reason to lower the VU count: under contention an honest answer takes as long
+as the queue ahead of it. See [results/README.md](results/README.md).
 
 ### After the run
 
