@@ -12,7 +12,9 @@ const SERVICES = [
 ] as const;
 const INFRA = ['postgres', 'redis', 'rabbitmq', 'mailpit'] as const;
 // Run with `docker compose run --rm <name>`; never part of normal startup.
-const ONE_SHOT = ['seeder', 'load-seeder', 'k6'] as const;
+const ONE_SHOT = ['seeder', 'load-seeder', 'k6', 'gitleaks'] as const;
+// A second instance of a service already in SERVICES, not an eighth service.
+const SECOND_INSTANCES = ['gateway-2'] as const;
 // Jaeger is infra that nothing waits for, so it carries no healthcheck: a
 // service must boot and serve with tracing unreachable (TA-116).
 const TELEMETRY = ['jaeger'] as const;
@@ -96,9 +98,28 @@ describe('compose services', () => {
       (n) =>
         !INFRA.includes(n as any) &&
         !ONE_SHOT.includes(n as any) &&
-        !TELEMETRY.includes(n as any),
+        !TELEMETRY.includes(n as any) &&
+        !SECOND_INSTANCES.includes(n as any),
     );
     expect(defined.sort()).toEqual([...SERVICES].sort());
+  });
+
+  /**
+   * The shared rate-limit budget (§10.E) only holds while the instances are
+   * really interchangeable: same image, same environment, same Redis. A drift
+   * here would make the cross-instance e2e pass for the wrong reason.
+   */
+  it('keeps the second gateway identical to the first but for its port', () => {
+    const first = compose.services.gateway;
+    const second = compose.services['gateway-2'];
+
+    expect(second.environment).toEqual(first.environment);
+    expect(second.build).toEqual(first.build);
+    expect(second.volumes).toEqual(first.volumes);
+    expect(second.ports).not.toEqual(first.ports);
+    // Off unless asked for, so a normal `up` is still seven services.
+    expect(second.profiles).toEqual(['scale']);
+    expect(first.profiles).toBeUndefined();
   });
 
   // Tracing must never gate a boot or a request, so no service may wait on it.
@@ -168,6 +189,9 @@ describe('compose services', () => {
     );
     expect(publishing.sort()).toEqual([
       'gateway',
+      // The same entry point on a second port, and only under the `scale`
+      // profile; it is not a new thing reachable from outside.
+      'gateway-2',
       'jaeger',
       'mailpit',
       'rabbitmq',

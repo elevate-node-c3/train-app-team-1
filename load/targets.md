@@ -75,8 +75,10 @@ slowdown as a multiple of the warm run's p95.
   touching-but-not-overlapping station pair has a fare on the seeded train, so
   a hold over one is refused `SALES_CLOSED` before inventory sees it. It needs
   a Ramsis → Aswan fare in the catalog seed and a fourth segment shape.
-- `RATE_LIMIT_MULTIPLIER` is set for these runs only. Search and the operations
-  API are limited per (IP, email), and a load run from one host would otherwise
-  share a single budget of sixty searches a minute. The default is 1, so the
-  documented limits are unchanged outside a load run — and proving the limits
-  are real is a separate acceptance criterion with its own test.
+- `RATE_LIMIT_MULTIPLIER` is set for these runs only. Search, holds and the
+  operations API are limited per (IP, email), and a load run from one host
+  would otherwise share a single budget of sixty searches and ten holds a
+  minute. The default is 1, so the documented limits are unchanged outside a
+  load run — and that the limits are real, and shared across gateway
+  instances, is proven by
+  `test/e2e/rate-limit-across-instances.e2e-spec.ts`.

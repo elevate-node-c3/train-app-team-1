@@ -47,7 +47,9 @@
     "load:contention": "docker compose run --rm k6 run --summary-export results/seat-contention.json seat-contention.js",
     "load:search": "docker compose run --rm k6 run --summary-export results/search-load.json search-load.js",
     "load:invariant": "tsx load/invariant-check.ts",
-    "load:cache": "tsx load/cache-report.ts"
+    "load:cache": "tsx load/cache-report.ts",
+    "scan:secrets": "docker compose run --rm gitleaks detect --source /repo --log-opts=--all --no-banner --redact",
+    "scan:logs": "tsx scripts/scan-logs-for-pii.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",

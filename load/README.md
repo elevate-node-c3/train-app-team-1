@@ -43,6 +43,11 @@ gateway must be restarted for a change to reach it — `docker compose up -d
 gateway`, then `docker compose exec gateway printenv RATE_LIMIT_MULTIPLIER` to
 be sure it arrived.
 
+Holds are limited too, at 10 a minute in the `create-booking` bucket. A
+400-user contention run needs at least 40; at the default of 1 almost every
+request comes back 429 and `holds_rate_limited` fails the run, which is the
+limit working rather than a broken test.
+
 Then mint the tokens k6 uses:
 
 ```bash

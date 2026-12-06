@@ -19,6 +19,31 @@ x-service: &service
     OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
     TRACING_ENABLED: ${TRACING_ENABLED:-true}
 
+# Everything both gateway instances share. Only the published port differs.
+x-gateway: &gateway
+  <<: *service
+  build:
+    <<: *build
+    args:
+      APP: gateway
+  environment:
+    <<: *service-env
+    DATABASE_URL: postgres://gateway:${GATEWAY_DB_PASSWORD:-gateway_dev}@postgres:5432/gateway
+    CATALOG_GRPC_URL: ${CATALOG_GRPC_URL:-catalog:50051}
+    IDENTITY_GRPC_URL: ${IDENTITY_GRPC_URL:-identity:50051}
+    INVENTORY_GRPC_URL: ${INVENTORY_GRPC_URL:-inventory:50051}
+    BOOKING_GRPC_URL: ${BOOKING_GRPC_URL:-booking:50051}
+    PAYMENT_GRPC_URL: ${PAYMENT_GRPC_URL:-payment:50051}
+    NOTIFICATION_GRPC_URL: ${NOTIFICATION_GRPC_URL:-notification:50051}
+    JWT_KEY_ID: ${JWT_KEY_ID:-dev-1}
+    JWT_CLOCK_SKEW_SECONDS: ${JWT_CLOCK_SKEW_SECONDS:-30}
+    JWT_PUBLIC_KEY_FILE: /app/config/jwt/dev-public.pem
+    # 1 keeps the documented limits; the TA-117 load runs raise it.
+    RATE_LIMIT_MULTIPLIER: ${RATE_LIMIT_MULTIPLIER:-1}
+  volumes:
+    # Public key only.
+    - ./config/jwt/dev-public.pem:/app/config/jwt/dev-public.pem:ro
+
 services:
   postgres:
     image: postgres:17-alpine
@@ -126,31 +151,22 @@ services:
       INVENTORY_GRPC_URL: ${INVENTORY_GRPC_URL:-inventory:50051}
 
   # The only public app service.
+  # Both instances share one definition, so the only difference between them is
+  # the published port. Rate-limit counters live in Redis and are keyed on the
+  # caller, not the instance, so two gateways enforce one budget (§10.E) --
+  # which only holds while their configuration really is identical.
   gateway:
-    <<: *service
-    build:
-      <<: *build
-      args:
-        APP: gateway
+    <<: *gateway
     ports:
       - '${GATEWAY_PORT:-3000}:3000'
-    environment:
-      <<: *service-env
-      DATABASE_URL: postgres://gateway:${GATEWAY_DB_PASSWORD:-gateway_dev}@postgres:5432/gateway
-      CATALOG_GRPC_URL: ${CATALOG_GRPC_URL:-catalog:50051}
-      IDENTITY_GRPC_URL: ${IDENTITY_GRPC_URL:-identity:50051}
-      INVENTORY_GRPC_URL: ${INVENTORY_GRPC_URL:-inventory:50051}
-      BOOKING_GRPC_URL: ${BOOKING_GRPC_URL:-booking:50051}
-      PAYMENT_GRPC_URL: ${PAYMENT_GRPC_URL:-payment:50051}
-      NOTIFICATION_GRPC_URL: ${NOTIFICATION_GRPC_URL:-notification:50051}
-      JWT_KEY_ID: ${JWT_KEY_ID:-dev-1}
-      JWT_CLOCK_SKEW_SECONDS: ${JWT_CLOCK_SKEW_SECONDS:-30}
-      JWT_PUBLIC_KEY_FILE: /app/config/jwt/dev-public.pem
-      # 1 keeps the documented limits; the TA-117 load runs raise it.
-      RATE_LIMIT_MULTIPLIER: ${RATE_LIMIT_MULTIPLIER:-1}
-    volumes:
-      # Public key only.
-      - ./config/jwt/dev-public.pem:/app/config/jwt/dev-public.pem:ro
+
+  # Run on demand: docker compose --profile scale up -d gateway-2
+  # A normal `docker compose up` still brings up exactly seven services.
+  gateway-2:
+    <<: *gateway
+    profiles: ['scale']
+    ports:
+      - '${GATEWAY_2_PORT:-3001}:3000'
 
   identity:
     <<: *service
@@ -309,6 +325,16 @@ services:
       NATIONAL_ID_BLIND_INDEX_KEY: ${NATIONAL_ID_BLIND_INDEX_KEY:-}
     command:
       ['node', 'dist/apps/identity/src/database/seeds/load-travellers.seed.js']
+
+  # Run on demand: npm run scan:secrets
+  # Reads the whole history, so .git must be in the mount.
+  gitleaks:
+    profiles: ['scan']
+    image: zricethezav/gitleaks:latest
+    volumes:
+      - .:/repo:ro
+    working_dir: /repo
+    entrypoint: ['gitleaks']
 
   # Run on demand: docker compose run --rm k6 run seat-contention.js
   # k6 ships as a container so no reviewer has to install it.

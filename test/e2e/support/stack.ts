@@ -12,6 +12,8 @@ const COMPOSE_TIMEOUT_MS = 60_000;
 const BUILD_TIMEOUT_MS = 20 * 60_000;
 
 export const GATEWAY_URL = `http://localhost:${process.env.GATEWAY_PORT ?? '3000'}`;
+/** The second gateway instance, started only by the `scale` profile. */
+export const GATEWAY_2_URL = `http://localhost:${process.env.GATEWAY_2_PORT ?? '3001'}`;
 export const MAILPIT_URL = `http://127.0.0.1:${process.env.MAILPIT_UI_PORT ?? '8025'}`;
 export const RABBITMQ_MANAGEMENT_URL = `http://127.0.0.1:${process.env.RABBITMQ_MANAGEMENT_PORT ?? '15672'}`;
 export const EMAIL_QUEUE = 'notification.verification-code-issued';
@@ -73,6 +75,7 @@ export type ComposeService =
   | 'rabbitmq'
   | 'mailpit'
   | 'gateway'
+  | 'gateway-2'
   | 'identity'
   | 'notification'
   | 'catalog'
@@ -175,11 +178,19 @@ export async function waitFor(
 }
 
 export async function waitForGateway(timeoutMs = 180_000): Promise<void> {
+  await waitForGatewayAt(GATEWAY_URL, timeoutMs);
+}
+
+/** The second instance lives behind the `scale` profile; see GATEWAY_2_URL. */
+export async function waitForGatewayAt(
+  baseUrl: string,
+  timeoutMs = 180_000,
+): Promise<void> {
   await waitFor(
-    'the gateway to answer HTTP',
+    `the gateway at ${baseUrl} to answer HTTP`,
     async () => {
       try {
-        const response = await fetch(`${GATEWAY_URL}/health/live`);
+        const response = await fetch(`${baseUrl}/health/live`);
         return response.ok;
       } catch {
         return false;
