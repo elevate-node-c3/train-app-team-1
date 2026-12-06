@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ErrorCode } from '@app/contracts';
 import {
+  FULL_STACK,
   GATEWAY_2_URL,
   GATEWAY_URL,
   compose,
@@ -74,14 +75,17 @@ async function spendBudget(baseUrl: string): Promise<Attempt> {
 
 describe('Rate limits are shared across gateway instances (§10.E)', () => {
   beforeAll(async () => {
-    // Naming a profiled service starts it without enabling the profile.
-    composeUpBuild(['gateway', 'gateway-2']);
+    // The whole stack, not just the two gateways: bringing up a subset would
+    // leave a partial stack behind for whichever spec runs next, and
+    // `gateway-2` is named explicitly because a profiled service starts by
+    // name without enabling its profile.
+    composeUpBuild([...FULL_STACK, 'gateway-2']);
     await waitForGateway();
     await waitForGatewayAt(GATEWAY_2_URL);
-  });
+  }, 900_000);
 
   afterAll(() => {
-    // Leave the stack as the other specs expect to find it.
+    // The second instance is this file's alone; the rest of the stack stays up.
     compose('rm', '-sf', 'gateway-2');
   });
 

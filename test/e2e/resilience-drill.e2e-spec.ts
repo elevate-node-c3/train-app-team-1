@@ -1,10 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { seedSearchE2e } from '../../apps/catalog/src/database/seeds/today-trips.js';
 import {
   compose,
+  composeUpBuild,
+  FULL_STACK,
   GATEWAY_URL,
+  seedStaff,
   waitFor,
   waitForGateway,
+  waitForSeats,
+  waitForServiceReady,
 } from './support/stack.js';
 import {
   bookUpToHold,
@@ -101,10 +107,33 @@ const CLIENT_BUDGET_MS = 20_000;
 
 let traveller: Traveller;
 
+// The drill stops six services in turn, so it needs all of them running.
 beforeAll(async () => {
+  composeUpBuild(FULL_STACK);
   await waitForGateway();
+  for (const service of [
+    'identity',
+    'catalog',
+    'inventory',
+    'notification',
+  ] as const) {
+    await waitForServiceReady(service);
+  }
+
+  // The drill books per service, so the seed has to be in place and inventory
+  // has to have been running when catalog published the trips.
+  seedStaff();
+  await seedSearchE2e();
+
   traveller = await createTraveller();
-}, 600_000);
+  await waitForSeats(async () => {
+    const found = await searchTrips(
+      traveller.accessToken,
+      seededDepartureDate(),
+    );
+    return found.body?.data?.trips;
+  });
+}, 1_800_000);
 
 afterAll(async () => {
   // Never leave the stack short a service, whatever failed.
@@ -210,7 +239,10 @@ describe('AC-11 and AC-12: the kill drill', () => {
           if (!result.ok) {
             // A code the client can act on, not a bare timeout or a crash.
             expect(result.code, `${what} returned a code`).toBeTruthy();
-            expect(result.status, `${what} returned an HTTP status`).toBeGreaterThan(0);
+            expect(
+              result.status,
+              `${what} returned an HTTP status`,
+            ).toBeGreaterThan(0);
           }
         }
       } finally {

@@ -52,6 +52,30 @@ const OUTBOX_STACK = [
   'notification',
 ] as const;
 
+/**
+ * Every service, for the specs that need the whole platform: the kill drill
+ * stops six of them in turn, and a booking crosses all seven.
+ *
+ * A spec that needs a stack brings it up itself. The alternative — inheriting
+ * whatever the previous file left running — is an ordering contract nothing
+ * enforces, and it breaks the moment a file is added or renamed, because
+ * Vitest runs them in file order.
+ */
+export const FULL_STACK = [
+  'postgres',
+  'redis',
+  'rabbitmq',
+  'mailpit',
+  'jaeger',
+  'gateway',
+  'identity',
+  'catalog',
+  'inventory',
+  'booking',
+  'payment',
+  'notification',
+] as const;
+
 function docker(args: string[], timeoutMs: number): string {
   try {
     return execFileSync('docker', args, {
@@ -179,6 +203,28 @@ export async function waitFor(
 
 export async function waitForGateway(timeoutMs = 180_000): Promise<void> {
   await waitForGatewayAt(GATEWAY_URL, timeoutMs);
+}
+
+/**
+ * Waits until a seeded trip has seats, which is not the same as the trip
+ * existing. Catalog writes the trip and an outbox row; inventory builds the
+ * seats when it consumes `catalog.trip.published`. Booking straight after
+ * seeding races that fan-out and fails with RESOURCE_NOT_FOUND, because the
+ * trip is real and its seats are not there yet.
+ */
+export async function waitForSeats(
+  search: () => Promise<{ availableSeats?: number }[] | undefined>,
+  timeoutMs = 120_000,
+): Promise<void> {
+  await waitFor(
+    'a seeded trip to have seats in inventory',
+    async () => {
+      const trips = (await search()) ?? [];
+      return trips.some((trip) => (trip.availableSeats ?? 0) > 0);
+    },
+    timeoutMs,
+    1_000,
+  );
 }
 
 /** The second instance lives behind the `scale` profile; see GATEWAY_2_URL. */
