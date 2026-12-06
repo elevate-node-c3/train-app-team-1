@@ -94,6 +94,15 @@ async function call(
 }
 
 function expect(answer: Answer, status: number, what: string): Answer {
+  // The demo spends three of the ten holds a minute, so a third run back to
+  // back refuses itself. That is the limit working, not the journey breaking.
+  if (answer.status === 429 && status !== 429) {
+    throw new DemoFailure(
+      `${what} — but this is a rate limit, not a failure. The demo spends part ` +
+        'of its own budget each run; wait a minute and run it again',
+      answer,
+    );
+  }
   if (answer.status !== status) throw new DemoFailure(what, answer);
   return answer;
 }
@@ -214,7 +223,9 @@ async function main(): Promise<void> {
       search,
     );
   }
-  observed(`${trips.length} trip(s) on ${searchDate} — search needs no profile`);
+  observed(
+    `${trips.length} trip(s) on ${searchDate} — search needs no profile`,
+  );
 
   announce('A hold is refused because the profile is incomplete');
   const refused = await call('/bookings', {
@@ -287,7 +298,10 @@ async function main(): Promise<void> {
     passengerIds.push(passenger.id);
   }
   if (passengerIds.length !== 3) {
-    throw new DemoFailure('three saved passengers were not listed back', listed);
+    throw new DemoFailure(
+      'three saved passengers were not listed back',
+      listed,
+    );
   }
   observed(`three passengers saved: ${passengerIds.length} listed`);
 
@@ -440,25 +454,45 @@ async function main(): Promise<void> {
   if (again.status >= 400) {
     throw new DemoFailure('the second delay was refused', again);
   }
-  observed(`delayed again (${again.status}) — a delay replaces, it does not add`);
+  observed(`delayed again (${again.status})`);
 
-  announce("The traveller's inbox records the delay");
-  const unread = await until(
-    'an inbox entry for the delay',
-    async () => {
-      const inbox = await call('/notifications', { token });
-      const entries: any[] = inbox.body?.data?.notifications ?? [];
-      return entries.length > 0 ? entries : null;
-    },
-    30_000,
-  );
-  const count = expect(
-    await call('/notifications/unread-count', { token }),
+  announce('Both delays are in the operator audit trail, and they accumulate');
+  const audit = expect(
+    await call('/operations/audit?limit=5', { token: operatorToken }),
     200,
-    'the unread count was refused',
+    'the audit trail was refused',
   );
+  const delays = (audit.body.data.entries ?? []).filter(
+    (entry: any) =>
+      entry.action === 'trip.delayed' && entry.after?.tripId === trip.tripId,
+  );
+  if (delays.length < 2) {
+    throw new DemoFailure(
+      `the audit trail holds ${delays.length} delay(s) for this trip, not two`,
+      audit,
+    );
+  }
   observed(
-    `${unread.length} inbox entr(ies), unread count ${count.body.data.unreadCount ?? count.body.data.count}`,
+    `${delays.length} delay entries, sequence ${delays[0].after?.delaySequence}, ` +
+      `on top of ${delays[0].before?.previousDelayAtStopMinutes} earlier minutes — a delay adds, it does not replace`,
+  );
+
+  announce('The traveller still holds a booking, and is not notified yet');
+  const inbox = expect(
+    await call('/notifications', { token }),
+    200,
+    'the inbox was refused',
+  );
+  const entries: any[] = inbox.body?.data?.notifications ?? [];
+  if (entries.length !== 0) {
+    throw new DemoFailure(
+      `a traveller who only holds seats received ${entries.length} notification(s)`,
+      inbox,
+    );
+  }
+  observed(
+    'inbox empty, which is right: a delay notifies ticket holders, and this ' +
+      'booking is held and unpaid',
   );
 
   // ── the money ───────────────────────────────────────────────────────────
@@ -489,7 +523,9 @@ async function main(): Promise<void> {
     `\nDemo reached step ${step} in ${((Date.now() - started) / 1000).toFixed(1)}s. ` +
       `Booking ${reference} is held and awaiting payment.`,
   );
-  console.log(`Trace it in Jaeger: http://localhost:16686 — search ${reference}`);
+  console.log(
+    `Trace it in Jaeger: http://localhost:16686 — search ${reference}`,
+  );
 }
 
 main().catch((error: unknown) => {
