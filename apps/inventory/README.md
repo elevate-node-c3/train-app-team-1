@@ -4,6 +4,137 @@ The Inventory service is the authoritative owner of train seat inventory, coach 
 
 This document details the pure group seat allocation engine: coach layout geometry, the tiered fallback order, and the tie-breaking hierarchies that make allocation deterministic. The seat tables it reads, and the occupation rules that decide what is free, are documented alongside the schema in `src/modules/seats/`.
 
+## Owner
+
+nono — principal author of this service by commit history.
+
+## What it owns
+
+The seats, and the guarantee about them. Inventory is the only service that may
+decide a seat is taken:
+
+- **Seat topology per dated trip** — coaches, layouts, seats, stop positions.
+- **Occupation**, as `int4range` segments per seat. The exclusion constraint
+  `excl_seat_occupation_overlap` makes a double-booking impossible in Postgres
+  rather than merely unlikely in code — it is the platform's single strongest
+  invariant, and `npm run load:invariant` re-checks it from the rows after a
+  load run instead of trusting it.
+- **Holds** — one atomic, all-leg operation, with expiry owned by the database
+  so seats come back whether any service is running or not.
+- **Group allocation** (SEAT-1, SEAT-3), deterministic and documented below.
+- **Passenger overlap**: one passenger cannot hold two seats over the same
+  stretch of line, enforced on a trip-scoped HMAC so inventory never learns
+  who the passenger is.
+
+## Contracts
+
+**Serves** `InventoryService`: `CreateHold`, `GetHold`, `ExtendHold`,
+`ReleaseHold`, `SettleHold` for booking, and `SeatUsageForTrips` for catalog.
+`CreateHold` and the rest of the hold surface require
+`BOOKING_INVENTORY_SERVICE_KEY` — they are not reachable from the gateway.
+
+**Calls** nothing. Like identity, inventory is a leaf.
+
+## Events
+
+| Published                             | Carries                                      |
+| ------------------------------------- | -------------------------------------------- |
+| `inventory.hold.held`                 | seats held, with the allocation outcome      |
+| `inventory.hold.released`             | released, with the reason                    |
+| `inventory.hold.expired`              | the database expired it                      |
+| `inventory.hold.extended`             | a hold's window extended                     |
+| `inventory.seat.availability-changed` | the count catalog caches                     |
+| `inventory.trip.seats-created`        | seats built for a published trip             |
+| `inventory.trip.seats-closed`         | the trip sold out                            |
+| `inventory.trip.publication-refused`  | why a trip did not open, for the audit trail |
+
+The four hold events are one envelope builder picking its type from the hold's
+reason, which is why a static search for `type: HOLD_HELD_EVENT_TYPE` finds
+nothing — the event catalogue's check reads the builder's `producer` instead.
+
+| Consumed                 | Why                                         |
+| ------------------------ | ------------------------------------------- |
+| `catalog.trip.published` | build the seats                             |
+| `catalog.trip.withdrawn` | take them away                              |
+| `catalog.trip.cancelled` | close the trip and release every hold on it |
+| `catalog.trip.delayed`   | the delay's effect on the trip's segments   |
+| `ticket.cancelled`       | free the seat a cancelled ticket held       |
+
+The full table is [docs/event-catalogue.md](../../docs/event-catalogue.md).
+
+## Cache keys
+
+None. Inventory owns no Redis key, and that is the point: "is this seat free"
+is answered by the constraint and the row, never by a cache. Catalog caches an
+availability _count_ and inventory invalidates it with an event — an
+approximation for search, never for a hold.
+
+## Environment
+
+| Variable                                                                                                   | Default            | Notes                                                                                          |
+| ---------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------- |
+| `HOLD_CREATION_ENABLED`                                                                                    | `false`            | new holds are off until the service keys and rollout checks are done; the load runs need it on |
+| `HOLD_EXPIRY_WORKER_ENABLED`                                                                               | `true`             | the sweep that writes `released_at`; without it expired holds keep blocking seats              |
+| `HOLD_EXPIRY_BATCH_SIZE`                                                                                   | `500`              |                                                                                                |
+| `HOLD_EXPIRY_POLL_INTERVAL_MS`                                                                             | `250`              | an idle scan interval, not a hold timer                                                        |
+| `BOOKING_INVENTORY_SERVICE_KEY`                                                                            | —                  | the private hold surface; **no development fallback**                                          |
+| `INVENTORY_OUTBOX_BATCH_SIZE`, `INVENTORY_OUTBOX_POLL_INTERVAL_MS`, `INVENTORY_OUTBOX_PUBLISH_CONCURRENCY` | `100`, `100`, `32` | the relay                                                                                      |
+| `AMQP_PUBLISH_CONFIRM_TIMEOUT_MS`                                                                          | `5000`             |                                                                                                |
+
+## Tests
+
+```bash
+npx vitest run apps/inventory                                # this service
+npm run test:int -- test/integration/hold-core.int-spec.ts
+npm run test:int -- test/integration/seat-availability.int-spec.ts
+npm run test:holds                                           # the hold tier
+npm run load:invariant                                       # the guarantee, from the rows
+```
+
+## Runbook
+
+### When it is down
+
+Search and sign-in are unaffected; **no seat can be held**. The drill records
+search **ok** at 140ms, sign-in **ok** at 408ms, and a first booking failing
+because the hold lives here.
+
+Seats are safe while it is down. Expiry is a database concern, so held seats
+still come back — but the worker is what writes `released_at`, so if inventory
+stays down the expired rows keep blocking their seats until it returns. That
+is the one failure mode worth watching:
+
+```bash
+docker compose up -d inventory
+docker compose exec postgres psql -U postgres -d inventory -c \
+  "SELECT count(*) FROM seat_occupation WHERE released_at IS NULL AND hold_expires_at < now();"
+```
+
+A non-zero count that does not fall within a minute of boot means
+`HOLD_EXPIRY_WORKER_ENABLED` is off.
+
+### Replaying its dead letters
+
+```bash
+npm run ops:dlq -- list --service inventory
+npm run ops:dlq -- replay --service inventory --id <uuid>
+npm run ops:dlq -- replay-queue --service inventory --queue <queueName>
+```
+
+A dead-lettered `catalog.trip.published` means a trip has no seats and cannot
+be booked. A dead-lettered `ticket.cancelled` means a freed seat is still
+held. Both are safe to replay: every consumer claims the envelope id in
+`processed_event`, and the overlap constraint makes a duplicated hold
+impossible regardless.
+
+### Drill outcome
+
+From [docs/resilience-drill.md](../../docs/resilience-drill.md): inventory
+killed between choosing a trip and holding seats leaves search **ok** at 140ms
+and sign-in **ok** at 408ms, with the booking failing. Under load,
+[load/results](../../load/results/README.md) records the invariant holding at
+every level tried, up to 400 simultaneous holds on one trip.
+
 ## TA-70 Current Hold Lifecycle
 
 Holds are created only here. The SEAT-2 `allocateGroupSeats` engine documented
@@ -31,7 +162,7 @@ hold-then-compensate flow.
    commits every assignment, replacement, and held/released event together.
    A failed return leg or failed replacement leaves no partial new hold.
 6. The common expiry is `min(clock_timestamp() + 15 minutes, every boarding
-   departure - 15 minutes)`. `ExtendHold` adds five minutes to the existing expiry
+departure - 15 minutes)`. `ExtendHold` adds five minutes to the existing expiry
    at most once, capped by the current cutoff. Expired/terminal holds cannot extend.
 7. Timeouts have an unknown outcome, not a new booking key. Booking retries/reads
    the same durable intent and returns `reconciliationPending` when necessary.
@@ -394,6 +525,7 @@ Row K: [ [ Seat K·0 ] [ Seat K·1 ] ]   | AISLE |   [ Seat K·2 ] [ Seat K·3 ]
 For a group of 3, the allocator evaluates candidate clusters in two distinct passes:
 
 - **Pass 1 (Contiguous Row on 3+ Side)**: On coaches with 3 seats on one side (e.g. 3+2 layout), 3 adjacent seats in the same row on the same side take top priority:
+
   ```
   Row K: [ [ Col 0 ]  [ Col 1 ]  [ Col 2 ] ]  | AISLE |  [ Col 0 ]  [ Col 1 ]
            └──────────────┬──────────────┘
@@ -439,7 +571,7 @@ When multiple candidate clusters or seat combinations qualify within a tier, tie
 3. **Aisle side**: `left` seats are preferred over `right` seats.
 4. **Lowest `columnIndex`**: Inner/lower column index preferred.
 
-*Solo Traveller Tie-Breaker*:
+_Solo Traveller Tie-Breaker_:
 Candidates are sorted by Category (`1` broken pair < `2` isolated seat < `3` intact pair), then lowest `coachNumber`, lowest `rowNumber`, `left` before `right`, and lowest `columnIndex`.
 
 ### Tier 2 (`SAME_COACH`)
@@ -588,6 +720,7 @@ export enum AllocationOutcome {
 export const SEATS_SPLIT_NOTICE = {
   code: 'SEATS_SPLIT_NOTICE',
   message: 'تم توزيع المقاعد عبر أكثر من عربة لعدم توفر مقاعد متجاورة كافية',
-  messageEn: 'Seats have been split across coaches because consecutive seats were unavailable',
+  messageEn:
+    'Seats have been split across coaches because consecutive seats were unavailable',
 };
 ```

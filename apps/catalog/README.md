@@ -8,9 +8,138 @@ into the trips travellers can actually book.
 This file records the decisions behind trip generation, fares and Cairo time —
 the ones you cannot read off the code.
 
+## Owner
+
+nono — principal author of this service by commit history.
+
+## What it owns
+
+The network and the schedule: stations, cities and governorates, trains and
+their coaches, travel classes, coach layouts, timetables, dated trips and
+fares. Search answers come from here, as does the job that turns a timetable
+into bookable trips, the quote that locks a fare (BR-30), and the operator
+writes — publish a timetable, change a fare, cancel or delay a trip.
+
+It does **not** own seats. A trip's capacity and what is free live in
+inventory; catalog caches an availability count and invalidates it on an event.
+
+## Contracts
+
+**Serves** `CatalogService`: search one-way and return, trip stops, the station
+list and one station, the operator writes (`PublishTimetable`, `ChangeFare`,
+`CancelTrip`, `DelayTrip`, `ListAuditEntries`, `GetTripCancellation`),
+`ListRecentSearches`, and `QuoteBooking` plus `GetTripOperationalState` for
+booking's saga.
+
+**Calls** inventory's `SeatUsageForTrips`
+(`DEFAULT_INVENTORY_SEAT_USAGE_TIMEOUT_MS`, 2s) and booking's
+`GetTripCancellationProgress` (`BOOKING_PROGRESS_TIMEOUT_MS`, 1.5s). Both only
+enrich a view, so catalog falls back to its own snapshot rather than failing.
+
+## Events
+
+| Published                     | Carries                                            |
+| ----------------------------- | -------------------------------------------------- |
+| `catalog.timetable.published` | a new effective timetable version                  |
+| `catalog.fare.changed`        | a fare change, which invalidates search            |
+| `catalog.station.changed`     | a station edit, which bumps the station generation |
+| `catalog.trip.published`      | a dated trip inventory must create seats for       |
+| `catalog.trip.withdrawn`      | the reverse                                        |
+| `catalog.trip.cancelled`      | an operator cancelled a trip                       |
+| `catalog.trip.delayed`        | an operator delayed one                            |
+
+| Consumed                              | Why                                                       |
+| ------------------------------------- | --------------------------------------------------------- |
+| `inventory.seat.availability-changed` | bumps the availability version for a trip                 |
+| `inventory.trip.seats-closed`         | drops a sold-out trip from search                         |
+| `booking.trip-cancellation.finished`  | records that every ticket on a cancelled trip was handled |
+| `booking.trip-delay.counted`          | the delay's effect on bookings                            |
+
+Catalog also consumes its **own** `catalog.fare.changed`,
+`catalog.station.changed`, `catalog.timetable.published`,
+`catalog.trip.cancelled` and `catalog.trip.delayed`, each on its own queue, to
+invalidate the caches the write affects. That is deliberate: the write commits
+first and invalidation happens on the event, so a cache drop can never be the
+reason a write fails.
+
+The full table is [docs/event-catalogue.md](../../docs/event-catalogue.md), and
+`npm run check:catalogue:events` keeps it honest.
+
+## Cache keys
+
+| Key                                                                     | Holds                                                   |
+| ----------------------------------------------------------------------- | ------------------------------------------------------- |
+| `catalog:search:v2:<origin>:<dest>:<date>:<class>:<train or *>[:rv<n>]` | one search result; `rv` makes a route invalidation O(1) |
+| `catalog:trip-stops:v1:<tripId>:<from>:<to>`                            | one trip's stop list                                    |
+| `catalog:stations:v1:g<generation>`                                     | the whole station tree, per generation                  |
+| `catalog:route-version:v1:<origin>:<dest>`                              | the counter the search key embeds                       |
+| `catalog:availability-version:v1:<tripId>`                              | bumped by inventory's event                             |
+
+Search TTLs are shorter for today than for a future date, and an empty result
+is cached too — deliberately, so a miss storm cannot be aimed at an empty
+route. `npm run load:cache` reports the hit rate these produce.
+
+## Environment
+
+| Variable                                                                                       | Notes                                                                 |
+| ---------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `TRIP_GENERATION_ENABLED`                                                                      | the job that turns timetables into dated trips; seeds run with it off |
+| `INVENTORY_GRPC_URL`, `BOOKING_GRPC_URL`                                                       | the two calls above                                                   |
+| `SEARCH_CACHE_TTL_SECONDS`, `SEARCH_CACHE_TTL_TODAY_SECONDS`, `SEARCH_CACHE_TTL_EMPTY_SECONDS` | the three TTLs                                                        |
+| `STATION_SEARCH_*`                                                                             | the station picker's matching                                         |
+| `OPERATIONS_*`                                                                                 | the operator write settings                                           |
+
+Plus the platform's `DATABASE_URL`, `REDIS_URL`, `RABBITMQ_URL` and outbox
+settings.
+
+## Tests
+
+```bash
+npx vitest run apps/catalog                                  # this service
+npm run test:int -- test/integration/cache-aside.int-spec.ts
+npm run test:int -- test/integration/fare-change.int-spec.ts
+npm run test:e2e -- test/e2e/trip-search.e2e-spec.ts
+npm run catalog:seed && npm run catalog:seed:today           # the network
+```
+
+## Runbook
+
+### When it is down
+
+Search fails; everything else continues. The drill records search returning
+`GATEWAY_TIMEOUT` 504 after 3119ms while sign-in stays **ok** at 475ms. A first
+booking also fails, because the quote that locks the fare comes from catalog.
+
+Redis being down is a different, milder failure: search still answers from the
+database about 1.5× slower (§2.3 rule 7), which
+[load/results](../../load/results/README.md) measures.
+
+```bash
+docker compose up -d catalog
+npm run ops:dlq -- list --service catalog
+```
+
+### Replaying its dead letters
+
+```bash
+npm run ops:dlq -- list --service catalog
+npm run ops:dlq -- replay --service catalog --id <uuid>
+npm run ops:dlq -- replay-queue --service catalog --queue <queueName>
+```
+
+Catalog's consumers only invalidate caches, so a dead letter means a stale
+search result rather than lost data. Replay is always safe; so is flushing the
+affected keys.
+
+### Drill outcome
+
+From [docs/resilience-drill.md](../../docs/resilience-drill.md): catalog killed
+while searching gives search `GATEWAY_TIMEOUT` 504 at 3119ms, sign-in **ok**,
+and a first booking failing because the quote lives here.
+
 ## What generates trips, how far ahead, and why
 
-A timetable is a *pattern*: train 916 runs on these days, calling at these
+A timetable is a _pattern_: train 916 runs on these days, calling at these
 stops, from this date. A **dated trip** is one run of it — "train 916 on 27
 October" — with its own stops, its own instants, and a copy of the composition
 of the timetable version it came from.
@@ -47,10 +176,10 @@ generation.
 
 ### Configuration
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `TRIP_GENERATION_ENABLED` | `true` | Off switch for the background job. The seed sets it to `false` so its own publish is the only thing generating. |
-| `TRIP_GENERATION_INTERVAL_MS` | `86400000` | How often the job ticks. Lowered in tests so the second tick need not wait a day. |
+| Variable                      | Default    | Meaning                                                                                                         |
+| ----------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------- |
+| `TRIP_GENERATION_ENABLED`     | `true`     | Off switch for the background job. The seed sets it to `false` so its own publish is the only thing generating. |
+| `TRIP_GENERATION_INTERVAL_MS` | `86400000` | How often the job ticks. Lowered in tests so the second tick need not wait a day.                               |
 
 ## How fares are modelled
 
@@ -135,7 +264,7 @@ gone back, so the later instant is the departure they would turn up for.
 ## Adjacency: which seats count as side by side
 
 A coach layout is a list of rows, and each row has its seats split into a left
-side and a right side — that split *is* the aisle:
+side and a right side — that split _is_ the aisle:
 
 ```json
 { "rowNumber": 1, "leftSeats": ["1", "2"], "rightSeats": ["3"] }
@@ -158,11 +287,11 @@ Generation writes the trip, its stops, its composition snapshot and its event
 **in one transaction**, through the outbox. Either all of it commits or none of
 it does; nothing is announced that was not stored.
 
-| Event | Consumed by |
-| --- | --- |
-| `catalog.trip.published` | inventory (Sprint 3) — creates the trip's seats per class and segment |
-| `catalog.trip.withdrawn` | inventory (Sprint 3) — removes seats for a run that will not happen |
-| `catalog.timetable.published` | catalog's own cache invalidation (CAT-5) |
+| Event                         | Consumed by                                                           |
+| ----------------------------- | --------------------------------------------------------------------- |
+| `catalog.trip.published`      | inventory (Sprint 3) — creates the trip's seats per class and segment |
+| `catalog.trip.withdrawn`      | inventory (Sprint 3) — removes seats for a run that will not happen   |
+| `catalog.timetable.published` | catalog's own cache invalidation (CAT-5)                              |
 
 ### Catalog consumes on one queue per event type
 
