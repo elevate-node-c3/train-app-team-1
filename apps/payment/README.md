@@ -5,7 +5,7 @@ the only one that may hold a Stripe identifier.
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@hondAAA99](https://github.com/hondAAA99) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 

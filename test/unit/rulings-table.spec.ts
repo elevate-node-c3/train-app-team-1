@@ -31,7 +31,8 @@ function rows(): Row[] {
   const found: Row[] = [];
 
   for (const line of text.split('\n')) {
-    if (!line.startsWith('| D')) continue;
+    // `| D` alone also matches the "| Down |" header of the §2.2 outage table.
+    if (!/^\| D\d+\s/.test(line)) continue;
     const cells = line
       .split('|')
       .slice(1, -1)
@@ -50,23 +51,31 @@ function rows(): Row[] {
 describe('The rulings table (requirements §9)', () => {
   const table = rows();
 
-  it('has a row for every ruling the code cites', () => {
-    // The six cited in the source. The other eight need the requirements
-    // document and are listed in the doc as missing rather than invented.
+  /** The one ruling with no implementation; the row says so in full. */
+  const NOT_IMPLEMENTED = 'D12';
+
+  it('has a row for all fourteen rulings, in order', () => {
     expect(table.map((row) => row.ruling)).toEqual([
+      'D1',
       'D2',
+      'D3',
+      'D4',
       'D5',
+      'D6',
       'D7',
+      'D8',
+      'D9',
       'D10',
       'D11',
+      'D12',
+      'D13',
       'D14',
     ]);
   });
 
   for (const row of table) {
-    it(`${row.ruling} points at code and a test that exist`, () => {
+    it(`${row.ruling} names only files that exist`, () => {
       expect(row.enforcedBy.length).toBeGreaterThan(0);
-      expect(row.provenBy.length).toBeGreaterThan(0);
 
       for (const path of [...row.enforcedBy, ...row.provenBy]) {
         expect(
@@ -76,7 +85,22 @@ describe('The rulings table (requirements §9)', () => {
       }
     });
 
+    if (row.ruling === NOT_IMPLEMENTED) {
+      it(`${row.ruling} is marked not implemented rather than left blank`, () => {
+        const text = readFileSync(DOC, 'utf8');
+        const line =
+          text
+            .split('\n')
+            .find((candidate) => candidate.startsWith(`| ${row.ruling} `)) ??
+          '';
+        expect(line).toContain('Not implemented');
+        expect(row.provenBy).toEqual([]);
+      });
+      continue;
+    }
+
     it(`${row.ruling} is proven by something that is actually a test`, () => {
+      expect(row.provenBy.length).toBeGreaterThan(0);
       for (const path of row.provenBy) {
         expect(path).toMatch(/\.(spec|int-spec|e2e-spec)\.ts$/);
       }

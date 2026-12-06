@@ -5,7 +5,7 @@ locked price, the hold on the seats and the charge. One row carries all of it.
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@Hajar-Elewa](https://github.com/Hajar-Elewa) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 

@@ -6,7 +6,7 @@ as HTTP and leaves as gRPC.
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@nour-nono](https://github.com/nour-nono) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 

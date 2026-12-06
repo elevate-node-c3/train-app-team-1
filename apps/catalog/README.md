@@ -10,7 +10,7 @@ the ones you cannot read off the code.
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@Youssef-Adly](https://github.com/Youssef-Adly) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 

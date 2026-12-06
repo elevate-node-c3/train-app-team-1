@@ -6,7 +6,7 @@ This document details the pure group seat allocation engine: coach layout geomet
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@Youssefseddek](https://github.com/Youssefseddek) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 

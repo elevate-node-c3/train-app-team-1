@@ -5,7 +5,7 @@ recipient's address.
 
 ## Owner
 
-nono — principal author of this service by commit history.
+[@Vitroin](https://github.com/Vitroin) — see [docs/ownership.md](../../docs/ownership.md).
 
 ## What it owns
 
