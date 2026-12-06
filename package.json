@@ -50,7 +50,8 @@
     "load:cache": "tsx load/cache-report.ts",
     "scan:secrets": "docker compose run --rm gitleaks detect --source /repo --log-opts=--all --no-banner --redact",
     "scan:logs": "tsx scripts/scan-logs-for-pii.ts",
-    "check:catalogue:events": "tsx scripts/check-event-catalogue.ts"
+    "check:catalogue:events": "tsx scripts/check-event-catalogue.ts",
+    "check:rules-are-tested": "tsx scripts/check-rules-are-tested.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",

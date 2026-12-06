@@ -51,10 +51,8 @@ function rows(): Row[] {
 describe('The rulings table (requirements §9)', () => {
   const table = rows();
 
-  /** The one ruling with no implementation; the row says so in full. */
-  const NOT_IMPLEMENTED = 'D12';
-
-  it('has a row for all fourteen rulings, in order', () => {
+  // D12 was planned and then dropped from the requirements, so it has no row.
+  it('has a row for every ruling that still exists, in order', () => {
     expect(table.map((row) => row.ruling)).toEqual([
       'D1',
       'D2',
@@ -67,10 +65,13 @@ describe('The rulings table (requirements §9)', () => {
       'D9',
       'D10',
       'D11',
-      'D12',
       'D13',
       'D14',
     ]);
+  });
+
+  it('says why D12 is missing rather than leaving a gap', () => {
+    expect(readFileSync(DOC, 'utf8')).toContain('### D12 is not in this table');
   });
 
   for (const row of table) {
@@ -84,20 +85,6 @@ describe('The rulings table (requirements §9)', () => {
         ).toBe(true);
       }
     });
-
-    if (row.ruling === NOT_IMPLEMENTED) {
-      it(`${row.ruling} is marked not implemented rather than left blank`, () => {
-        const text = readFileSync(DOC, 'utf8');
-        const line =
-          text
-            .split('\n')
-            .find((candidate) => candidate.startsWith(`| ${row.ruling} `)) ??
-          '';
-        expect(line).toContain('Not implemented');
-        expect(row.provenBy).toEqual([]);
-      });
-      continue;
-    }
 
     it(`${row.ruling} is proven by something that is actually a test`, () => {
       expect(row.provenBy.length).toBeGreaterThan(0);
