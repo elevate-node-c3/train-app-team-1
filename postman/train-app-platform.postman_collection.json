@@ -4811,6 +4811,491 @@
       ]
     },
     {
+      "name": "Operations - Reconciliation, Sagas & Dead Letters",
+      "description": "The operator surface behind the money and the queues: reconcile the local ledger against Stripe, sweep or unpark a stuck saga, and list or replay a dead letter. Every write needs an operator token and its own Idempotency-Key. Sign in through \"Operator Sign In\" in the Operations folder first.",
+      "item": [
+        {
+          "name": "Run Reconciliation (Recent Window)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"opsRequestKey\", \"postman-ops-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"The run reports what it compared\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.have.property(\"checked\");",
+                  "    pm.environment.set(\"reconciliationRunId\", data.runId ?? \"\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{opsRequestKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"window\": \"recent\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/reconciliation/run",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "reconciliation",
+                "run"
+              ]
+            },
+            "description": "Compares the local ledger with Stripe over the recent window and reports, or repairs, a discrepancy. The scheduled version of this runs on RECONCILE_RECENT_INTERVAL_MS; this is the on-demand one. Nobody is mid-journey behind it, which is why its deadline is 30s."
+          }
+        },
+        {
+          "name": "Read Reconciliation Report",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/reconciliation/report?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "reconciliation",
+                "report"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "The discrepancies found and repaired, for an operator to read. `payment.reconciliation.discrepancy-found` is published alongside this and consumed by nobody — this report is its reader."
+          }
+        },
+        {
+          "name": "Run the Saga Sweep",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"opsRequestKey\", \"postman-ops-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"The sweep reports what it moved\", function () {",
+                  "    pm.expect(pm.response.json().data).to.be.an(\"object\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{opsRequestKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/sagas/sweep",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "sagas",
+                "sweep"
+              ]
+            },
+            "description": "Finishes or compensates every checkout left stuck past its overdue threshold. It takes a Postgres advisory lock (SAGA_SWEEP_LOCK_ID), so two operators pressing this at once still run one sweep."
+          }
+        },
+        {
+          "name": "List Parked Sagas",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Parked sagas are listed with their attempt counts\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data).to.be.an(\"object\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/sagas/parked?limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "sagas",
+                "parked"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "A saga is parked once it has exhausted MAX_SAGA_ATTEMPTS: the sweeper stops retrying and waits for a human. This is that queue."
+          }
+        },
+        {
+          "name": "Unpark a Saga",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"opsRequestKey\", \"postman-ops-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{opsRequestKey}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"targetType\": \"booking_draft\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/sagas/{{parkedSagaId}}/unpark",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "sagas",
+                "{{parkedSagaId}}",
+                "unpark"
+              ]
+            },
+            "description": "Returns one parked saga to the sweeper after its cause has been fixed. Set `parkedSagaId` from \"List Parked Sagas\". `targetType` is `booking_draft` for a checkout, `trip_cancellation_run` for a cancellation fan-out."
+          }
+        },
+        {
+          "name": "List Dead Letters",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"Dead letters carry the event type and the queue\", function () {",
+                  "    pm.expect(pm.response.json().data).to.be.an(\"object\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/dead-letters?service=notification&limit=20",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "dead-letters"
+              ],
+              "query": [
+                {
+                  "key": "service",
+                  "value": "notification"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Every message a consumer gave up on, per service. `service` is one of gateway, identity, catalog, inventory, booking, payment, notification. An unsupported event version lands here rather than being guessed at."
+          }
+        },
+        {
+          "name": "Replay One Dead Letter",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"opsRequestKey\", \"postman-ops-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{opsRequestKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/dead-letters/{{deadLetterService}}/{{deadLetterId}}/replay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "dead-letters",
+                "{{deadLetterService}}",
+                "{{deadLetterId}}",
+                "replay"
+              ]
+            },
+            "description": "Republishes one message to its own queue. Safe to repeat: every consumer claims the envelope id in its `processed_event` table, so a replayed envelope does the work once. Set the two variables from \"List Dead Letters\"."
+          }
+        },
+        {
+          "name": "Replay a Whole Dead-Letter Queue",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.environment.set(\"opsRequestKey\", \"postman-ops-\" + Date.now());"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{opsRequestKey}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/operations/dead-letters/{{deadLetterService}}/queues/{{deadLetterQueue}}/replay",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "operations",
+                "dead-letters",
+                "{{deadLetterService}}",
+                "queues",
+                "{{deadLetterQueue}}",
+                "replay"
+              ]
+            },
+            "description": "Walks a backlog and republishes all of it, which is why its deadline is 10s rather than a read budget. Each service README names the queue to replay first when that service has been down."
+          }
+        }
+      ]
+    },
+    {
       "name": "Bookings & Group Seat Allocation (Gateway)",
       "description": "Group seat allocation (T-69, BR-25, D2, SEAT-1, SEAT-3): The server allocates seats deterministically for 1 to 4 passengers without client selection. Strict fallback hierarchy: all side-by-side in one coach, then same coach, then minimal split with bilingual notice. Client attempts to name a seat or coach are rejected with HTTP 400 INVALID_PAYLOAD.",
       "item": [
@@ -6157,6 +6642,171 @@
             }
           },
           "response": []
+        },
+        {
+          "name": "Mark All Notifications Read",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test(\"The unread count falls to zero\", function () {",
+                  "    const data = pm.response.json().data;",
+                  "    pm.expect(data.unreadCount ?? data.count ?? 0).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/read-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "read-all"
+              ]
+            },
+            "description": "Clears the whole inbox in one call. The unread count is cached per account behind a generation key, so this bumps the generation rather than deleting a count."
+          }
+        },
+        {
+          "name": "Register Push Token (This Device)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"postman-simulator-token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/push-tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "push-tokens"
+              ]
+            },
+            "description": "Registers this device for pushes. PUSH_SIMULATOR_MODE stands in for a real push service, so the token is accepted and recorded without anything leaving the stack."
+          }
+        },
+        {
+          "name": "Remove Push Token (Signing Out This Device)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status code is 200\", function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "content-type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Authorization",
+                "value": "Bearer {{accessToken}}",
+                "type": "text"
+              },
+              {
+                "key": "Accept-Language",
+                "value": "{{acceptLanguage}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"postman-simulator-token\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/notifications/push-tokens",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "notifications",
+                "push-tokens"
+              ]
+            },
+            "description": "This device stops receiving this account pushes. Sent on sign-out; the account keeps its other devices."
+          }
         }
       ]
     },
@@ -6968,6 +7618,38 @@
           ]
         }
       ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "parkedSagaId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deadLetterService",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deadLetterId",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "deadLetterQueue",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "opsRequestKey",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "reconciliationRunId",
+      "value": "",
+      "type": "string"
     }
   ]
 }

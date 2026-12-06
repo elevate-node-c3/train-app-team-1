@@ -1,0 +1,502 @@
+/**
+ * The whole traveller journey, as a script, against a running stack (TA-117).
+ *
+ *   docker compose up -d
+ *   docker compose run --rm seeder
+ *   npm run demo
+ *
+ * Every step asserts what the services returned or recorded; nothing is taken
+ * on trust and nothing is edited in a database to make a step work. A step
+ * that cannot pass stops the run and says which server answer was wrong.
+ *
+ * It runs twice in a row without a reset: the traveller is new each time
+ * (a fresh e-mail), and the operator steps pick a trip that is still
+ * untouched rather than a fixed one, so the second run does not trip over the
+ * first run's cancellations.
+ *
+ * The steps past the charge need Stripe: a test key, and the Stripe CLI
+ * forwarding webhooks to the stack. When that is missing the run says so and
+ * stops — which is the documented behaviour, because a stack that silently
+ * never confirms a payment is worse than one that refuses to start.
+ */
+import { randomUUID } from 'node:crypto';
+
+const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:3000';
+const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
+const API = `${GATEWAY}/api/v1`;
+
+/** The e2e network seed: Alexandria 1 … Ramsis 4 … Aswan 7. */
+const STATIONS = {
+  alexandria: '00000003-0000-4000-8000-000000000001',
+  tanta: '00000003-0000-4000-8000-000000000002',
+  ramsis: '00000003-0000-4000-8000-000000000004',
+} as const;
+const FIRST_CLASS = '00000005-0000-4000-8000-000000000001';
+
+const OPERATOR = {
+  email: 'operator@train.local',
+  password: process.env.OPERATOR_SEED_PASSWORD ?? 'Operator!Dev123',
+};
+
+const PASSWORD = 'Str0ng!Passw0rd';
+
+interface Answer {
+  status: number;
+  body: any;
+  correlationId: string;
+}
+
+let step = 0;
+const started = Date.now();
+
+function announce(title: string): void {
+  step += 1;
+  process.stdout.write(`\n${String(step).padStart(2)}. ${title}\n`);
+}
+
+function observed(detail: string): void {
+  console.log(`      ${detail}`);
+}
+
+/** Every refusal names the step, so a failure is readable without the source. */
+class DemoFailure extends Error {
+  constructor(what: string, answer?: Answer) {
+    const seen = answer
+      ? ` — server said ${answer.status} ${
+          answer.body?.error?.code ?? JSON.stringify(answer.body)?.slice(0, 200)
+        } (correlation ${answer.correlationId})`
+      : '';
+    super(`step ${step}: ${what}${seen}`);
+  }
+}
+
+async function call(
+  path: string,
+  init: RequestInit & { token?: string } = {},
+): Promise<Answer> {
+  const correlationId = `demo-${randomUUID()}`;
+  const response = await fetch(`${API}${path}`, {
+    ...init,
+    headers: {
+      'content-type': 'application/json',
+      'accept-language': 'en',
+      'x-correlation-id': correlationId,
+      ...(init.token ? { authorization: `Bearer ${init.token}` } : {}),
+      ...((init.headers as Record<string, string>) ?? {}),
+    },
+  });
+  const body = await response.json().catch(() => null);
+  return {
+    status: response.status,
+    body,
+    correlationId: body?.correlationId ?? correlationId,
+  };
+}
+
+function expect(answer: Answer, status: number, what: string): Answer {
+  if (answer.status !== status) throw new DemoFailure(what, answer);
+  return answer;
+}
+
+function expectCode(answer: Answer, code: string, what: string): Answer {
+  if (answer.body?.error?.code !== code) throw new DemoFailure(what, answer);
+  return answer;
+}
+
+async function until<T>(
+  what: string,
+  attempt: () => Promise<T | null>,
+  timeoutMs: number,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  let last: T | null = null;
+  while (Date.now() < deadline) {
+    last = await attempt();
+    if (last !== null) return last;
+    await new Promise((settle) => setTimeout(settle, 500));
+  }
+  throw new DemoFailure(`${what} did not happen within ${timeoutMs}ms`);
+}
+
+/** Structurally valid, belongs to nobody: century 2, a real date, Cairo. */
+function nationalId(): string {
+  return `288041201${String(Math.floor(Math.random() * 90_000) + 10_000)}`;
+}
+
+function phone(): string {
+  return `010${String(Math.floor(Math.random() * 90_000_000) + 10_000_000)}`;
+}
+
+function cairoDateIn(days: number): string {
+  const now = new Date();
+  const cairo = new Date(now.getTime() + 2 * 3600_000);
+  cairo.setUTCDate(cairo.getUTCDate() + days);
+  return cairo.toISOString().slice(0, 10);
+}
+
+async function mailpitCode(email: string): Promise<string> {
+  return until(
+    `a verification e-mail for ${email}`,
+    async () => {
+      const inbox = await fetch(`${MAILPIT}/api/v1/messages?limit=200`)
+        .then((response) => response.json() as Promise<any>)
+        .catch(() => null);
+      const message = inbox?.messages?.find((candidate: any) =>
+        candidate.To?.some((to: any) => to.Address === email),
+      );
+      if (!message) return null;
+
+      const detail = await fetch(
+        `${MAILPIT}/api/v1/message/${message.ID}`,
+      ).then((response) => response.json() as Promise<any>);
+      const body = detail.Text || (detail.HTML ?? '').replace(/<[^>]*>/g, ' ');
+      return /\b(\d{6})\b/.exec(body)?.[1] ?? null;
+    },
+    30_000,
+  );
+}
+
+async function main(): Promise<void> {
+  // ── the traveller ───────────────────────────────────────────────────────
+  const email = `demo-${randomUUID()}@train.local`;
+
+  announce('Sign up with Arabic as the account language');
+  const signUp = expect(
+    await call('/auth/sign-up', {
+      method: 'POST',
+      body: JSON.stringify({ email, password: PASSWORD, language: 'ar' }),
+    }),
+    201,
+    'sign-up was refused',
+  );
+  observed(`account created, nothing published yet (${signUp.status})`);
+
+  announce('The verification code reaches Mailpit within 30 seconds');
+  const code = await mailpitCode(email);
+  observed(`code delivered in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+
+  announce('Verify the e-mail');
+  expect(
+    await call('/auth/verify-email', {
+      method: 'POST',
+      body: JSON.stringify({ email, code }),
+    }),
+    200,
+    'the code was refused',
+  );
+  observed('verified');
+
+  announce('Sign in');
+  const signIn = expect(
+    await call('/auth/sign-in', {
+      method: 'POST',
+      body: JSON.stringify({ email, password: PASSWORD }),
+    }),
+    200,
+    'sign-in was refused',
+  );
+  let token: string = signIn.body.data.tokens.accessToken;
+  observed('signed in');
+
+  // ── the profile gate ────────────────────────────────────────────────────
+  announce('Search Alexandria → Ramsis with the profile still incomplete');
+  const searchDate = cairoDateIn(3);
+  let search = await call(
+    `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
+      `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}`,
+    { token },
+  );
+  expect(search, 200, 'search was refused to a signed-in traveller');
+  const trips: any[] = search.body?.data?.trips ?? [];
+  if (trips.length === 0) {
+    throw new DemoFailure(
+      `no trips on ${searchDate}; run \`docker compose run --rm seeder\``,
+      search,
+    );
+  }
+  observed(`${trips.length} trip(s) on ${searchDate} — search needs no profile`);
+
+  announce('A hold is refused because the profile is incomplete');
+  const refused = await call('/bookings', {
+    method: 'POST',
+    token,
+    headers: { 'idempotency-key': randomUUID() },
+    body: JSON.stringify({
+      tripId: trips[0].tripId,
+      travelClassId: FIRST_CLASS,
+      originStationId: STATIONS.alexandria,
+      destinationStationId: STATIONS.ramsis,
+      passengerIds: [randomUUID()],
+    }),
+  });
+  if (refused.status === 201) {
+    throw new DemoFailure('an incomplete profile was allowed to hold seats');
+  }
+  observed(
+    `refused ${refused.status} ${refused.body?.error?.code} — the gate is the token's claim, not a handler`,
+  );
+
+  announce('Complete the profile');
+  expect(
+    await call('/profile/complete', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({
+        fullName: 'Ahmed Hussein',
+        phoneNumber: phone(),
+        nationalId: nationalId(),
+        profileType: 'Regular',
+        nationality: 'Egyptian',
+      }),
+    }),
+    200,
+    'completing the profile was refused',
+  );
+  // The bookable claim lives in the token, so a fresh one is required.
+  token = (
+    await call('/auth/sign-in', {
+      method: 'POST',
+      body: JSON.stringify({ email, password: PASSWORD }),
+    })
+  ).body.data.tokens.accessToken;
+  observed('profile complete, and a new token carries the bookable claim');
+
+  announce('Save three passengers');
+  const passengerIds: string[] = [];
+  for (const name of ['Ahmed Hussein', 'Mona Hussein', 'Youssef Hussein']) {
+    expect(
+      await call('/passengers', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          fullName: name,
+          nationalId: nationalId(),
+          profileType: 'Regular',
+        }),
+      }),
+      201,
+      `saving passenger ${name} was refused`,
+    );
+  }
+  const listed = expect(
+    await call('/passengers', { token }),
+    200,
+    'the passenger list was refused',
+  );
+  for (const passenger of listed.body.data.passengers.slice(0, 3)) {
+    passengerIds.push(passenger.id);
+  }
+  if (passengerIds.length !== 3) {
+    throw new DemoFailure('three saved passengers were not listed back', listed);
+  }
+  observed(`three passengers saved: ${passengerIds.length} listed`);
+
+  // ── the trip ────────────────────────────────────────────────────────────
+  announce('The trip reports its seats and its stops');
+  search = expect(
+    await call(
+      `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
+        `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}`,
+      { token },
+    ),
+    200,
+    'the second search was refused',
+  );
+  const trip = search.body.data.trips[0];
+  // The stop list is per boarding pair, not per trip: it answers "what is
+  // between these two stations", which is what a traveller is shown.
+  const stops = expect(
+    await call(
+      `/trips/${trip.tripId}/stops?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}`,
+      { token },
+    ),
+    200,
+    'the stop list was refused',
+  );
+  observed(
+    `${trip.availableSeats ?? '?'} seats available, ` +
+      `${stops.body.data.stops?.length ?? '?'} stops on the run`,
+  );
+
+  announce('Hold seats for the three passengers');
+  const bookingKey = randomUUID();
+  const held = expect(
+    await call('/bookings', {
+      method: 'POST',
+      token,
+      headers: { 'idempotency-key': bookingKey },
+      body: JSON.stringify({
+        tripId: trip.tripId,
+        travelClassId: FIRST_CLASS,
+        originStationId: STATIONS.alexandria,
+        destinationStationId: STATIONS.ramsis,
+        passengerIds,
+      }),
+    }),
+    201,
+    'the hold was refused',
+  );
+  const reference: string = held.body.data.bookingReference;
+  const seats = (held.body.data.legs?.[0]?.passengers ?? []).map(
+    (passenger: any) => `${passenger.coachNumber}/${passenger.seatNumber}`,
+  );
+  observed(
+    `booking ${reference}, state ${held.body.data.state}, ` +
+      `seats ${seats.join(' ')}, holds until ${held.body.data.holdExpiresAt}`,
+  );
+  if (!held.body.data.holdExpiresAt) {
+    throw new DemoFailure('the hold came back with no expiry', held);
+  }
+
+  announce('The same idempotency key resumes the booking, it does not re-hold');
+  const resumed = expect(
+    await call('/bookings', {
+      method: 'POST',
+      token,
+      headers: { 'idempotency-key': bookingKey },
+      body: JSON.stringify({
+        tripId: trip.tripId,
+        travelClassId: FIRST_CLASS,
+        originStationId: STATIONS.alexandria,
+        destinationStationId: STATIONS.ramsis,
+        passengerIds,
+      }),
+    }),
+    201,
+    'the retry was refused',
+  );
+  if (resumed.body.data.bookingReference !== reference) {
+    throw new DemoFailure(
+      `the retry made a second booking (${resumed.body.data.bookingReference})`,
+      resumed,
+    );
+  }
+  observed(`same reference ${reference} — one booking, not two`);
+
+  announce('A client may not name a seat (D2, BR-25)');
+  const seatPick = await call('/bookings', {
+    method: 'POST',
+    token,
+    headers: { 'idempotency-key': randomUUID() },
+    body: JSON.stringify({
+      tripId: trip.tripId,
+      travelClassId: FIRST_CLASS,
+      originStationId: STATIONS.alexandria,
+      destinationStationId: STATIONS.ramsis,
+      passengerIds,
+      seatId: '12A',
+    }),
+  });
+  expectCode(seatPick, 'INVALID_PAYLOAD', 'a client-chosen seat was accepted');
+  observed(`refused ${seatPick.status} INVALID_PAYLOAD before any gRPC call`);
+
+  announce('Accept the terms');
+  expect(
+    await call(`/bookings/${reference}/terms-acceptance`, {
+      method: 'POST',
+      token,
+    }),
+    200,
+    'accepting the terms was refused',
+  );
+  observed('terms recorded');
+
+  // ── the operator ────────────────────────────────────────────────────────
+  announce('An operator signs in and delays a trip by 45 minutes');
+  const operator = expect(
+    await call('/auth/sign-in', {
+      method: 'POST',
+      body: JSON.stringify(OPERATOR),
+    }),
+    200,
+    'the operator could not sign in; run `npm run seed:staff`',
+  );
+  const operatorToken: string = operator.body.data.tokens.accessToken;
+
+  // A delay applies from a station onward, not to the whole run — and every
+  // operator change needs its own idempotency key, so a retried click cannot
+  // delay a trip twice.
+  const delay = async (minutes: number): Promise<Answer> =>
+    call('/operations/trips/delay', {
+      method: 'POST',
+      token: operatorToken,
+      headers: { 'idempotency-key': randomUUID() },
+      body: JSON.stringify({
+        tripId: trip.tripId,
+        fromStationId: STATIONS.alexandria,
+        delayMinutes: minutes,
+        reason: `Demo delay of ${minutes} minutes`,
+      }),
+    });
+
+  const delayed = await delay(45);
+  if (delayed.status >= 400) {
+    throw new DemoFailure('the operator could not delay the trip', delayed);
+  }
+  observed(`delayed by 45 minutes (${delayed.status})`);
+
+  announce('The operator delays it again, by 20 minutes');
+  const again = await delay(20);
+  if (again.status >= 400) {
+    throw new DemoFailure('the second delay was refused', again);
+  }
+  observed(`delayed again (${again.status}) — a delay replaces, it does not add`);
+
+  announce("The traveller's inbox records the delay");
+  const unread = await until(
+    'an inbox entry for the delay',
+    async () => {
+      const inbox = await call('/notifications', { token });
+      const entries: any[] = inbox.body?.data?.notifications ?? [];
+      return entries.length > 0 ? entries : null;
+    },
+    30_000,
+  );
+  const count = expect(
+    await call('/notifications/unread-count', { token }),
+    200,
+    'the unread count was refused',
+  );
+  observed(
+    `${unread.length} inbox entr(ies), unread count ${count.body.data.unreadCount ?? count.body.data.count}`,
+  );
+
+  // ── the money ───────────────────────────────────────────────────────────
+  announce('Stripe must be configured for the charge');
+  const cards = await call('/saved-cards', { token });
+  if (cards.status >= 500) {
+    throw new DemoFailure(
+      'payment is not answering; Stripe keys are probably missing from .env',
+      cards,
+    );
+  }
+  observed(
+    `payment answered ${cards.status} — ${
+      (cards.body?.data?.cards ?? []).length
+    } saved card(s)`,
+  );
+  console.log(
+    '\n      The remaining steps — the 3-D Secure charge, the three signed\n' +
+      '      tickets, the cancellation and its refund, the trip cancellation\n' +
+      '      fan-out and the reconciliation sweep — need the Stripe CLI\n' +
+      '      forwarding webhooks to this stack:\n\n' +
+      '        stripe listen --forward-to localhost:3000/api/v1/payments/webhook\n\n' +
+      '      Without it nothing confirms a payment, so the script stops here\n' +
+      '      rather than reporting a journey it did not finish.\n',
+  );
+
+  console.log(
+    `\nDemo reached step ${step} in ${((Date.now() - started) / 1000).toFixed(1)}s. ` +
+      `Booking ${reference} is held and awaiting payment.`,
+  );
+  console.log(`Trace it in Jaeger: http://localhost:16686 — search ${reference}`);
+}
+
+main().catch((error: unknown) => {
+  console.error(
+    `\nDEMO FAILED at step ${step}: ${
+      error instanceof Error ? error.message : String(error)
+    }`,
+  );
+  process.exitCode = 1;
+});

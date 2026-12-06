@@ -51,7 +51,8 @@
     "scan:secrets": "docker compose run --rm gitleaks detect --source /repo --log-opts=--all --no-banner --redact",
     "scan:logs": "tsx scripts/scan-logs-for-pii.ts",
     "check:catalogue:events": "tsx scripts/check-event-catalogue.ts",
-    "check:rules-are-tested": "tsx scripts/check-rules-are-tested.ts"
+    "check:rules-are-tested": "tsx scripts/check-rules-are-tested.ts",
+    "demo": "tsx scripts/demo-journey.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",
