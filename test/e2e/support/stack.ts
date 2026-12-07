@@ -433,6 +433,29 @@ export async function queueStats(queue: string): Promise<QueueStats> {
   return (await response.json()) as QueueStats;
 }
 
+export interface QueueBinding {
+  /** The exchange the binding is on. */
+  source: string;
+  /** The queue or exchange the message is routed to. */
+  destination: string;
+  destination_type: string;
+  routing_key: string;
+}
+
+/** Every binding the running broker actually holds, on the default vhost. */
+export async function liveBindings(): Promise<QueueBinding[]> {
+  const credentials = Buffer.from(
+    `${RABBITMQ_USER}:${RABBITMQ_PASSWORD}`,
+  ).toString('base64');
+  const response = await fetch(`${RABBITMQ_MANAGEMENT_URL}/api/bindings/%2F`, {
+    headers: { authorization: `Basic ${credentials}` },
+  });
+  if (!response.ok) {
+    throw new Error(`RabbitMQ management API returned HTTP ${response.status}`);
+  }
+  return (await response.json()) as QueueBinding[];
+}
+
 /** Management stats lag the broker by a few seconds, so both counters matter. */
 export function deliveredCount(stats: QueueStats): number {
   return stats.message_stats?.deliver_get ?? stats.message_stats?.deliver ?? 0;
