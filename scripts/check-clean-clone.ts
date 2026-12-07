@@ -35,6 +35,17 @@ function announce(title: string): void {
   console.log(`\n${step}. ${title}`);
 }
 
+/**
+ * `npm` on Windows is a `.cmd` shim, not an executable: bare `npm` is ENOENT
+ * and `npm.cmd` is EINVAL, because Node refuses to execFile a batch file
+ * directly. A shell is the only way, and only npm needs one — `git` and
+ * `docker` are real executables. The arguments here are fixed literals, so
+ * concatenation has nothing to escape.
+ */
+function needsShell(command: string): boolean {
+  return process.platform === 'win32' && command === 'npm';
+}
+
 function run(
   command: string,
   args: string[],
@@ -43,6 +54,7 @@ function run(
 ): string {
   try {
     return execFileSync(command, args, {
+      shell: needsShell(command),
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],

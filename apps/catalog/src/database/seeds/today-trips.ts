@@ -20,6 +20,13 @@ import {
 
 const CATALOG_DATABASE_URL = seedDatabaseUrlFromEnv();
 
+/**
+ * Days after the search date that also carry an Alexandria -> Ramsis trip.
+ * The search assertions all use the search date itself, which is left exactly
+ * as it was; these are only for journeys that consume a trip.
+ */
+const SPARE_DEMO_DAYS = 6;
+
 /** Keep IDs separate from the shared fixture and load specs. */
 function e2eUuid(group: number, item: number): string {
   return `0000${String(group).padStart(4, '0')}-0000-4000-8000-${String(
@@ -58,6 +65,12 @@ export async function seedSearchE2e(): Promise<E2eSearchFixture> {
   try {
     await insertNetwork(source);
     await insertDatedTrips(source, searchDate);
+    // Six spare days after it. A demo that cancels a trip spends one per run,
+    // and `status = 'cancelled'` is not something an idempotent seed can take
+    // back, so without these the journey is a one-shot.
+    for (let day = 1; day <= SPARE_DEMO_DAYS; day += 1) {
+      await insertDatedTrips(source, addCivilDays(searchDate, day), day + 1);
+    }
     await insertFilterPairTrips(source, searchDate);
     await insertReturnTrips(source, searchDate, returnDate);
 
@@ -170,7 +183,8 @@ async function publishTrip(
         (total, coach) =>
           total +
           coach.coachLayout.rows.reduce(
-            (seats, row) => seats + row.leftSeats.length + row.rightSeats.length,
+            (seats, row) =>
+              seats + row.leftSeats.length + row.rightSeats.length,
             0,
           ),
         0,
@@ -352,8 +366,14 @@ async function insertNetwork(source: DataSource): Promise<void> {
 async function insertDatedTrips(
   source: DataSource,
   serviceDate: string,
+  /**
+   * 1 is the date every search assertion uses. 2 and up are the spare days
+   * the demo needs: it cancels the trip it booked, which cannot be undone by
+   * re-running an idempotent seed, so a second run needs a day of its own.
+   */
+  dayNumber = 1,
 ): Promise<void> {
-  const tripId = e2eUuid(80, 1);
+  const tripId = e2eUuid(80, dayNumber);
   const offset = cairoOffsetOn(serviceDate);
   const at = (time: string) => new Date(`${serviceDate}T${time}:00${offset}`);
 
@@ -401,7 +421,7 @@ async function insertDatedTrips(
     'trip_stop',
     ['id', 'trip_id', 'station_id', 'position', 'arrival_at', 'departure_at'],
     schedule.map(([stationId, arrival, departure], index) => [
-      e2eUuid(81, index + 1),
+      e2eUuid(81, (dayNumber - 1) * 10 + index + 1),
       tripId,
       stationId,
       index + 1,
@@ -411,7 +431,7 @@ async function insertDatedTrips(
   );
 
   await publishTrip(source, {
-    eventId: e2eUuid(95, 1),
+    eventId: e2eUuid(95, dayNumber),
     tripId,
     trainId: IDS.trains.mainLine,
     trainNumber: SEARCH_FIXTURE_TRAIN_NUMBERS.mainLine,
@@ -487,9 +507,24 @@ async function insertFilterPairTrips(
     trainTypeId: IDS.trainTypes.sleeper,
     serviceDate,
     stops: [
-      { stationId: IDS.stations.tanta, position: 1, arrivalAt: null, departureAt: at('10:00').toISOString() },
-      { stationId: IDS.stations.banha, position: 2, arrivalAt: at('11:00').toISOString(), departureAt: at('11:05').toISOString() },
-      { stationId: IDS.stations.ramsis, position: 3, arrivalAt: at('13:00').toISOString(), departureAt: null },
+      {
+        stationId: IDS.stations.tanta,
+        position: 1,
+        arrivalAt: null,
+        departureAt: at('10:00').toISOString(),
+      },
+      {
+        stationId: IDS.stations.banha,
+        position: 2,
+        arrivalAt: at('11:00').toISOString(),
+        departureAt: at('11:05').toISOString(),
+      },
+      {
+        stationId: IDS.stations.ramsis,
+        position: 3,
+        arrivalAt: at('13:00').toISOString(),
+        departureAt: null,
+      },
     ],
   });
 

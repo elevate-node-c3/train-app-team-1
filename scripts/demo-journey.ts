@@ -9,15 +9,19 @@
  * on trust and nothing is edited in a database to make a step work. A step
  * that cannot pass stops the run and says which server answer was wrong.
  *
- * It runs twice in a row without a reset: the traveller is new each time
- * (a fresh e-mail), and the operator steps pick a trip that is still
- * untouched rather than a fixed one, so the second run does not trip over the
- * first run's cancellations.
+ * It runs twice in a row without a reset. The traveller is new each time, and
+ * the journey takes a day of its own from the six the seed keeps spare: it
+ * cancels the trip it books, and no idempotent seed can un-cancel a trip. Day
+ * three, which every search assertion in the test suite uses, is never
+ * touched. After six runs the stack needs `docker compose down -v`, and the
+ * script says so rather than failing obscurely.
  *
- * The steps past the charge need Stripe: a test key, and the Stripe CLI
- * forwarding webhooks to the stack. When that is missing the run says so and
- * stops — which is the documented behaviour, because a stack that silently
- * never confirms a payment is worse than one that refuses to start.
+ * It needs a Stripe test key and outbound network — the PaymentIntent is real
+ * and so is the charge, confirmed with a test card. It does **not** need the
+ * Stripe CLI: the success event is signed with the secret payment verifies
+ * against, which puts the same bytes on the wire as `stripe listen` would.
+ * Without a usable key the run says so and stops, because a stack that
+ * silently never confirms a payment is worse than one that refuses to start.
  */
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -187,6 +191,62 @@ function compose(...args: string[]): string {
   }
 }
 
+/**
+ * Confirms the PaymentIntent at Stripe with a test card.
+ *
+ * Signing the webhook tells *our* system the charge succeeded; it does not
+ * make Stripe capture anything. Skip this and every later refund fails with
+ * "This PaymentIntent does not have a successful charge to refund" — the
+ * bookkeeping looks right and no money ever moved. Confirming here is what
+ * makes the refund steps mean something.
+ *
+ * Run from inside payment, which is the only service holding the secret key.
+ */
+const CONFIRM_AT_STRIPE = `
+  const key = process.env.STRIPE_SECRET_KEY;
+  const body = new URLSearchParams({
+    payment_method: 'pm_card_visa',
+    return_url: 'https://example.test/return',
+  });
+  fetch('https://api.stripe.com/v1/payment_intents/' + process.env.INTENT_ID + '/confirm', {
+    method: 'POST',
+    headers: {
+      authorization: 'Bearer ' + key,
+      'content-type': 'application/x-www-form-urlencoded',
+    },
+    body,
+  })
+    .then(async (response) => {
+      const text = await response.text();
+      process.stdout.write(response.status + ' ' + text.slice(0, 400));
+      process.exit(response.ok ? 0 : 1);
+    })
+    .catch((error) => {
+      process.stderr.write(String(error));
+      process.exit(1);
+    });
+`;
+
+function confirmAtStripe(intentId: string): string {
+  const answer = compose(
+    'exec',
+    '-T',
+    '-e',
+    `INTENT_ID=${intentId}`,
+    'payment',
+    'node',
+    '-e',
+    CONFIRM_AT_STRIPE,
+  );
+  const status = /"status":\s*"(\w+)"/.exec(answer)?.[1] ?? 'unknown';
+  if (status !== 'succeeded') {
+    throw new DemoFailure(
+      `Stripe left the intent ${status}, so there is no charge to refund later: ${answer.slice(0, 300)}`,
+    );
+  }
+  return status;
+}
+
 function paymentQuery(sql: string): string {
   return compose(
     'exec',
@@ -317,22 +377,43 @@ async function main(): Promise<void> {
 
   // ── the profile gate ────────────────────────────────────────────────────
   announce('Search Alexandria → Ramsis with the profile still incomplete');
-  const searchDate = cairoDateIn(3);
-  let search = await call(
-    `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
-      `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}`,
-    { token },
-  );
-  expect(search, 200, 'search was refused to a signed-in traveller');
-  const trips: any[] = search.body?.data?.trips ?? [];
+
+  /**
+   * Days four to nine, never day three.
+   *
+   * This journey cancels the trip it books, and `status = 'cancelled'` is not
+   * something re-running an idempotent seed can take back — so each run has
+   * to spend a day of its own. Day three is the one every search assertion in
+   * the test suite uses, and is left alone.
+   */
+  let searchDate = '';
+  let trips: any[] = [];
+  let search = await call('/health/ready');
+  for (let days = 4; days <= 9 && trips.length === 0; days += 1) {
+    searchDate = cairoDateIn(days);
+    search = await call(
+      `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
+        `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}`,
+      { token },
+    );
+    expect(search, 200, 'search was refused to a signed-in traveller');
+    trips = search.body?.data?.trips ?? [];
+  }
+
   if (trips.length === 0) {
     throw new DemoFailure(
-      `no trips on ${searchDate}; run \`docker compose run --rm seeder\``,
+      'no bookable trip on any of the next six days. The seeder runs the ' +
+        'compiled seed from dist/, so a seed change needs its image rebuilt:\n' +
+        '        docker compose run --rm --build seeder\n' +
+        '      The seed is idempotent, so that adds the missing days without ' +
+        'a reset. If six runs have each cancelled a day, there is nothing ' +
+        'left to spend and the stack needs `docker compose down -v` first',
       search,
     );
   }
   observed(
-    `${trips.length} trip(s) on ${searchDate} — search needs no profile`,
+    `${trips.length} trip(s) on ${searchDate} — search needs no profile, ` +
+      "and this day is the demo's own",
   );
 
   announce('A hold is refused because the profile is incomplete');
@@ -641,6 +722,9 @@ async function main(): Promise<void> {
       `(booking total ${startedPayment.body.data.totalPiastres})`,
   );
 
+  announce('Pay the intent at Stripe with a test card');
+  observed(`Stripe reports the intent ${confirmAtStripe(charge.id)}`);
+
   announce('Confirm the charge, as the Stripe webhook does');
   confirmCharge(charge.id, charge.amount);
   const confirmed = await until(
@@ -781,15 +865,15 @@ async function main(): Promise<void> {
   observed(`cancelled (${cancelled.status})`);
 
   const refundStatus = await until(
-    'the refund to leave Pending',
+    'the refund to leave pending',
     () => {
       const status = paymentQuery(
-        `SELECT r.status FROM refund r
+        `SELECT lower(r.status) FROM refund r
            JOIN payment_charge c ON c.id = r.charge_id
           WHERE c.stripe_payment_intent_id = '${charge.id}'
           ORDER BY r.created_at DESC LIMIT 1`,
       );
-      return status && status !== 'Pending' ? status : null;
+      return status && status !== 'pending' ? status : null;
     },
     180_000,
   );
@@ -798,6 +882,20 @@ async function main(): Promise<void> {
        JOIN payment_charge c ON c.id = r.charge_id
       WHERE c.stripe_payment_intent_id = '${charge.id}'`,
   );
+
+  // "Failed" is a terminal status too, and reporting it as the end of a
+  // successful refund is how a demo lies. Stripe's own reason is on the row.
+  if (refundStatus !== 'refunded') {
+    const why = paymentQuery(
+      `SELECT coalesce(r.failure_code, '') || ' ' || coalesce(r.failure_message, '')
+         FROM refund r JOIN payment_charge c ON c.id = r.charge_id
+        WHERE c.stripe_payment_intent_id = '${charge.id}'
+        ORDER BY r.created_at DESC LIMIT 1`,
+    );
+    throw new DemoFailure(
+      `the refund ended ${refundStatus}, not refunded: ${why.trim()}`,
+    );
+  }
   observed(
     `the refund is ${refundStatus}, and there is exactly ${refundCount}`,
   );
@@ -838,14 +936,32 @@ async function main(): Promise<void> {
       const read = await call(`/operations/trips/${trip.tripId}/cancellation`, {
         token: operatorToken,
       });
-      return read.body?.data?.finished === true ? read.body.data : null;
+      // The payload nests it: { progress: { finished, … } }.
+      const found = read.body?.data?.progress;
+      return found?.finished === true ? found : null;
     },
     300_000,
   );
   observed(
-    `finished: ${progress.voidedTickets ?? '?'}/${progress.totalTickets ?? '?'} voided, ` +
-      `${progress.pendingCount ?? 0} refunds pending`,
+    `finished: ${progress.voidedTickets}/${progress.totalTickets} voided, ` +
+      `${progress.refundedCount} refunded, ${progress.pendingCount} pending, ` +
+      `${progress.failedCount} failed, ${progress.notifiedBookings}/${progress.totalAffectedBookings} notified`,
   );
+  if (progress.failedCount > 0) {
+    throw new DemoFailure(
+      `${progress.failedCount} refund(s) failed on the cancelled trip; ` +
+        'the operator has to see them, so the demo does not pass over it',
+    );
+  }
+  // D10: notifications are reported beside progress and never gate it, so a
+  // finished fan-out with nothing notified would still be finished — worth
+  // naming rather than asserting.
+  if (progress.totalTickets !== 2) {
+    observed(
+      `note: ${progress.totalTickets} tickets were live on the trip, the third ` +
+        'having already been cancelled by the traveller',
+    );
+  }
 
   announce('Kill payment mid-saga, bring it back, and reconcile');
   compose('stop', 'payment');
