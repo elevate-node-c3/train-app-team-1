@@ -21,7 +21,9 @@ describe('outbox trace continuity (TA-116)', () => {
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://127.0.0.1:1';
     // Registers the propagator and context manager these helpers rely on.
     await import('@app/common/tracing/tracing.js');
-  });
+    // Starting the SDK loads every auto-instrumentation, which overruns the
+    // default 10s hook timeout once the full suite is competing for the CPU.
+  }, 60_000);
 
   const tracer = () => trace.getTracer('test');
 
