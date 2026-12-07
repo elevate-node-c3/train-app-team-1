@@ -276,6 +276,7 @@ docker compose stop gateway identity catalog inventory booking payment notificat
 docker compose up -d postgres redis
 npm run test:int
 docker compose up -d   # put the services back
+npm run reset          # the tier emptied the seed; this puts it back
 ```
 
 **The application services must be stopped for `test:int`, and that is not

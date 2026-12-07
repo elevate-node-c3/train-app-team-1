@@ -461,7 +461,23 @@ async function main(): Promise<void> {
    * is idempotent — so this is safe to call every time and the first day
    * still bookable is the one to use.
    */
-  const demo = await seedDemoTrips();
+  /**
+   * The demo's trips hang off the fixture's train, timetable and fares, which
+   * the seeder lays down. Without them this dies on a foreign key, naming a
+   * constraint rather than the thing to do — and the integration tier empties
+   * catalog, so right after `npm run test:int` it is the expected state.
+   */
+  const demo = await seedDemoTrips().catch((error: unknown) => {
+    const message = error instanceof Error ? error.message : String(error);
+    if (!/foreign key|fk_dated_trip/i.test(message)) throw error;
+    throw new DemoFailure(
+      'catalog has no network for the demo\'s trips to hang off. Seed it:\n' +
+        '  docker compose run --rm seeder\n' +
+        'Or `npm run reset` for a clean start, which is what the integration ' +
+        "tier's leftovers need.\n" +
+        `(${message})`,
+    );
+  });
   observed(
     `the demo owns ${demo.dates.length} day(s): ${demo.dates.join(', ')}`,
   );
