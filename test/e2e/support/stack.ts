@@ -153,6 +153,18 @@ export function stopStack(): void {
 }
 
 /**
+ * A clean platform: volumes dropped, then every service up.
+ *
+ * For specs that change seeded data rather than only reading it — cancelling a
+ * trip or voiding a ticket cannot be undone by re-running an idempotent seed,
+ * so a second run would find the fixture already spent.
+ */
+export function resetFullStack(): void {
+  stopStack();
+  composeUpBuild(FULL_STACK);
+}
+
+/**
  * Runs identity's staff seed after migration. The seeder image also holds
  * catalog's seed, so narrow it to identity to keep the auth stack independent.
  */
