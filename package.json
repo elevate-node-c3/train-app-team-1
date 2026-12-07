@@ -52,7 +52,8 @@
     "scan:logs": "tsx scripts/scan-logs-for-pii.ts",
     "check:catalogue:events": "tsx scripts/check-event-catalogue.ts",
     "check:rules-are-tested": "tsx scripts/check-rules-are-tested.ts",
-    "demo": "tsx scripts/demo-journey.ts"
+    "demo": "tsx scripts/demo-journey.ts",
+    "check:clean-clone": "tsx scripts/check-clean-clone.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",

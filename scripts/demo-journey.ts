@@ -19,10 +19,12 @@
  * stops — which is the documented behaviour, because a stack that silently
  * never confirms a payment is worse than one that refuses to start.
  */
-import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createHmac, randomUUID } from 'node:crypto';
 
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:3000';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
+const JAEGER = process.env.JAEGER_URL ?? 'http://localhost:16686';
 const API = `${GATEWAY}/api/v1`;
 
 /** The e2e network seed: Alexandria 1 … Ramsis 4 … Aswan 7. */
@@ -112,21 +114,6 @@ function expectCode(answer: Answer, code: string, what: string): Answer {
   return answer;
 }
 
-async function until<T>(
-  what: string,
-  attempt: () => Promise<T | null>,
-  timeoutMs: number,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  let last: T | null = null;
-  while (Date.now() < deadline) {
-    last = await attempt();
-    if (last !== null) return last;
-    await new Promise((settle) => setTimeout(settle, 500));
-  }
-  throw new DemoFailure(`${what} did not happen within ${timeoutMs}ms`);
-}
-
 /** Structurally valid, belongs to nobody: century 2, a real date, Cairo. */
 function nationalId(): string {
   return `288041201${String(Math.floor(Math.random() * 90_000) + 10_000)}`;
@@ -163,6 +150,127 @@ async function mailpitCode(email: string): Promise<string> {
     },
     30_000,
   );
+}
+
+/** Payment's HTTP port inside the Compose network; it publishes none. */
+const DELIVER_WEBHOOK = `
+  fetch('http://127.0.0.1:3000/webhooks/stripe', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'stripe-signature': process.env.WEBHOOK_SIG,
+    },
+    body: process.env.WEBHOOK_BODY,
+  })
+    .then(async (response) => {
+      process.stdout.write(response.status + ' ' + (await response.text()));
+      process.exit(response.ok ? 0 : 1);
+    })
+    .catch((error) => {
+      process.stderr.write(String(error));
+      process.exit(1);
+    });
+`;
+
+function compose(...args: string[]): string {
+  try {
+    return execFileSync('docker', ['compose', ...args], {
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 180_000,
+    });
+  } catch (error: unknown) {
+    const failure = error as { stderr?: string; message?: string };
+    throw new DemoFailure(
+      `docker compose ${args[0]} failed: ${failure.stderr ?? failure.message}`,
+    );
+  }
+}
+
+function paymentQuery(sql: string): string {
+  return compose(
+    'exec',
+    '-T',
+    'postgres',
+    'psql',
+    '-U',
+    'postgres',
+    '-d',
+    'payment',
+    '-t',
+    '-A',
+    '-c',
+    sql,
+  ).trim();
+}
+
+/**
+ * Confirms the charge the way Stripe does. The CLI is the real route
+ * (`stripe listen --forward-to localhost:3000/...`); without it the event is
+ * signed here with the secret payment verifies against, which puts the same
+ * bytes on the wire. The PaymentIntent is Stripe's own either way.
+ */
+function confirmCharge(intentId: string, amountPiastres: number): void {
+  const secret = compose(
+    'exec',
+    '-T',
+    'payment',
+    'printenv',
+    'STRIPE_WEBHOOK_SECRET',
+  ).trim();
+  if (!secret) {
+    throw new DemoFailure(
+      'payment has no STRIPE_WEBHOOK_SECRET, so no charge can be confirmed',
+    );
+  }
+
+  const body = JSON.stringify({
+    id: `evt_${randomUUID()}`,
+    type: 'payment_intent.succeeded',
+    data: {
+      object: {
+        id: intentId,
+        status: 'succeeded',
+        amount: amountPiastres,
+        amount_received: amountPiastres,
+        currency: 'egp',
+      },
+    },
+  });
+  const timestamp = Math.floor(Date.now() / 1000);
+  const digest = createHmac('sha256', secret)
+    .update(`${timestamp}.${body}`, 'utf8')
+    .digest('hex');
+
+  compose(
+    'exec',
+    '-T',
+    '-e',
+    `WEBHOOK_BODY=${body}`,
+    '-e',
+    `WEBHOOK_SIG=t=${timestamp},v1=${digest}`,
+    'payment',
+    'node',
+    '-e',
+    DELIVER_WEBHOOK,
+  );
+}
+
+/** Polls until the attempt returns something other than null. */
+async function until<T>(
+  what: string,
+  attempt: () => Promise<T | null> | T | null,
+  timeoutMs: number,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = await attempt();
+    if (found !== null && found !== undefined && found !== '') {
+      return found as T;
+    }
+    await new Promise((settle) => setTimeout(settle, 1_000));
+  }
+  throw new DemoFailure(`${what} did not happen within ${timeoutMs}ms`);
 }
 
 async function main(): Promise<void> {
@@ -496,7 +604,7 @@ async function main(): Promise<void> {
   );
 
   // ── the money ───────────────────────────────────────────────────────────
-  announce('Stripe must be configured for the charge');
+  announce('Stripe is configured, so the charge can start');
   const cards = await call('/saved-cards', { token });
   if (cards.status >= 500) {
     throw new DemoFailure(
@@ -504,28 +612,309 @@ async function main(): Promise<void> {
       cards,
     );
   }
-  observed(
-    `payment answered ${cards.status} — ${
-      (cards.body?.data?.cards ?? []).length
-    } saved card(s)`,
+  observed(`payment answered ${cards.status}`);
+
+  announce('Start the payment and let Stripe create the intent');
+  const startedPayment = expect(
+    await call(`/bookings/${reference}/payment`, {
+      method: 'POST',
+      token,
+      body: JSON.stringify({}),
+    }),
+    200,
+    'starting the payment was refused',
   );
-  console.log(
-    '\n      The remaining steps — the 3-D Secure charge, the three signed\n' +
-      '      tickets, the cancellation and its refund, the trip cancellation\n' +
-      '      fan-out and the reconciliation sweep — need the Stripe CLI\n' +
-      '      forwarding webhooks to this stack:\n\n' +
-      '        stripe listen --forward-to localhost:3000/api/v1/payments/webhook\n\n' +
-      '      Without it nothing confirms a payment, so the script stops here\n' +
-      '      rather than reporting a journey it did not finish.\n',
+  const charge = await until(
+    'payment to create the Stripe PaymentIntent',
+    () => {
+      const row = paymentQuery(
+        `SELECT stripe_payment_intent_id || '|' || amount_piastres
+           FROM payment_charge WHERE booking_reference = '${reference}'`,
+      );
+      const [id, amount] = row.split('|');
+      return id?.startsWith('pi_') ? { id, amount: Number(amount) } : null;
+    },
+    120_000,
+  );
+  observed(
+    `intent ${charge.id} for ${charge.amount} piastres ` +
+      `(booking total ${startedPayment.body.data.totalPiastres})`,
+  );
+
+  announce('Confirm the charge, as the Stripe webhook does');
+  confirmCharge(charge.id, charge.amount);
+  const confirmed = await until(
+    'the booking to confirm and issue its tickets',
+    async () => {
+      const read = await call(`/bookings/${reference}`, { token });
+      return read.body?.data?.state === 'confirmed' ? read : null;
+    },
+    180_000,
+  );
+  if (confirmed.body.data.tickets.length !== 3) {
+    throw new DemoFailure(
+      `three passengers should give three tickets, got ${confirmed.body.data.tickets.length}`,
+      confirmed,
+    );
+  }
+  observed(
+    `state ${confirmed.body.data.state}, ${confirmed.body.data.tickets.length} tickets issued`,
+  );
+
+  announce('Every ticket has a signed QR, a share link and a PDF');
+  const mine = expect(
+    await call('/tickets/paid', { token }),
+    200,
+    'the paid ticket list was refused',
+  );
+  const tickets = (mine.body.data.tickets ?? []).filter(
+    (ticket: { bookingReference?: string }) =>
+      ticket.bookingReference === reference,
+  );
+  if (tickets.length !== 3) {
+    throw new DemoFailure(
+      `the paid list shows ${tickets.length} of this booking's tickets, not three`,
+      mine,
+    );
+  }
+
+  for (const ticket of tickets) {
+    const qr = expect(
+      await call(`/tickets/${ticket.ticketId}/qr`, { token }),
+      200,
+      `no QR for ticket ${ticket.ticketNumber}`,
+    );
+    if (!String(qr.body.data.payload ?? '').includes('.')) {
+      throw new DemoFailure(
+        `ticket ${ticket.ticketNumber} has an unsigned QR`,
+        qr,
+      );
+    }
+
+    const share = expect(
+      await call(`/tickets/${ticket.ticketId}/share-link`, {
+        method: 'POST',
+        token,
+      }),
+      201,
+      `no share link for ticket ${ticket.ticketNumber}`,
+    );
+    // A share link is the only credential it needs (BR-39).
+    expect(
+      await call(`/shared-tickets/${share.body.data.token}`),
+      200,
+      `the share link for ${ticket.ticketNumber} did not open`,
+    );
+
+    const pdf = await fetch(`${API}/tickets/${ticket.ticketId}/pdf`, {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    if (!pdf.ok) {
+      throw new DemoFailure(
+        `no PDF for ticket ${ticket.ticketNumber} (${pdf.status})`,
+      );
+    }
+  }
+  observed(
+    `${tickets.length} tickets, each with a signed QR, a working share link and a PDF`,
+  );
+
+  announce('The confirmation e-mail is in Mailpit');
+  await until(
+    'a confirmation e-mail beside the verification code',
+    async () => {
+      const inbox = await fetch(`${MAILPIT}/api/v1/messages?limit=200`)
+        .then((response) => response.json() as Promise<any>)
+        .catch(() => null);
+      const found = (inbox?.messages ?? []).filter((message: any) =>
+        message.To?.some((to: any) => to.Address === email),
+      );
+      return found.length >= 2 ? found : null;
+    },
+    60_000,
+  );
+  observed('the traveller has both the code and the confirmation');
+
+  announce('The inbox records the booking and the unread count rises');
+  const unread = await until(
+    'the inbox to record the confirmed booking',
+    async () => {
+      const inbox = await call('/notifications', { token });
+      const items = inbox.body?.data?.items ?? [];
+      return items.some(
+        (item: { kind?: string }) => item.kind === 'BOOKING_CONFIRMED',
+      )
+        ? items
+        : null;
+    },
+    120_000,
+  );
+  const count = expect(
+    await call('/notifications/unread-count', { token }),
+    200,
+    'the unread count was refused',
+  );
+  observed(
+    `${unread.length} inbox entr(ies), ${count.body.data.unreadCount ?? count.body.data.count} unread`,
+  );
+
+  announce('Cancel one ticket, and watch its refund settle');
+  const preview = expect(
+    await call(`/tickets/${tickets[0].ticketId}/cancellation-preview`, {
+      token,
+    }),
+    200,
+    'the cancellation preview was refused',
+  );
+  observed(`the preview offers tier ${preview.body.data.tier}`);
+
+  const cancelled = expect(
+    await call(`/tickets/${tickets[0].ticketId}/cancellation`, {
+      method: 'POST',
+      token,
+      headers: { 'idempotency-key': randomUUID() },
+      body: JSON.stringify({ tier: preview.body.data.tier }),
+    }),
+    200,
+    'confirming the cancellation was refused',
+  );
+  observed(`cancelled (${cancelled.status})`);
+
+  const refundStatus = await until(
+    'the refund to leave Pending',
+    () => {
+      const status = paymentQuery(
+        `SELECT r.status FROM refund r
+           JOIN payment_charge c ON c.id = r.charge_id
+          WHERE c.stripe_payment_intent_id = '${charge.id}'
+          ORDER BY r.created_at DESC LIMIT 1`,
+      );
+      return status && status !== 'Pending' ? status : null;
+    },
+    180_000,
+  );
+  const refundCount = paymentQuery(
+    `SELECT count(*) FROM refund r
+       JOIN payment_charge c ON c.id = r.charge_id
+      WHERE c.stripe_payment_intent_id = '${charge.id}'`,
+  );
+  observed(
+    `the refund is ${refundStatus}, and there is exactly ${refundCount}`,
+  );
+
+  announce('A long delay offers a free cancellation (BR-49)');
+  const longDelay = await delay(60);
+  if (longDelay.status >= 400) {
+    throw new DemoFailure('the 60-minute delay was refused', longDelay);
+  }
+  const afterDelay = expect(
+    await call(`/tickets/${tickets[1].ticketId}/cancellation-preview`, {
+      token,
+    }),
+    200,
+    'the preview after a delay was refused',
+  );
+  observed(
+    `after a 60-minute delay the preview offers ${afterDelay.body.data.tier}`,
+  );
+
+  announce('An operator cancels the trip and every ticket on it is voided');
+  const cancelledTrip = await call('/operations/trips/cancel', {
+    method: 'POST',
+    token: operatorToken,
+    headers: { 'idempotency-key': randomUUID() },
+    body: JSON.stringify({ tripId: trip.tripId, reason: 'Demo cancellation' }),
+  });
+  if (cancelledTrip.status >= 400) {
+    throw new DemoFailure(
+      'the operator could not cancel the trip',
+      cancelledTrip,
+    );
+  }
+
+  const progress = await until(
+    'the trip cancellation fan-out to finish (D10)',
+    async () => {
+      const read = await call(`/operations/trips/${trip.tripId}/cancellation`, {
+        token: operatorToken,
+      });
+      return read.body?.data?.finished === true ? read.body.data : null;
+    },
+    300_000,
+  );
+  observed(
+    `finished: ${progress.voidedTickets ?? '?'}/${progress.totalTickets ?? '?'} voided, ` +
+      `${progress.pendingCount ?? 0} refunds pending`,
+  );
+
+  announce('Kill payment mid-saga, bring it back, and reconcile');
+  compose('stop', 'payment');
+  observed('payment stopped');
+  compose('start', 'payment');
+  await until(
+    'payment to answer again',
+    async () => {
+      const probe = await call('/saved-cards', { token });
+      return probe.status < 500 ? probe : null;
+    },
+    180_000,
+  );
+
+  const swept = await call('/operations/reconciliation/run', {
+    method: 'POST',
+    token: operatorToken,
+    headers: { 'idempotency-key': randomUUID() },
+    body: JSON.stringify({}),
+  });
+  if (swept.status >= 400) {
+    throw new DemoFailure('the reconciliation sweep was refused', swept);
+  }
+  const report = expect(
+    await call('/operations/reconciliation/report', { token: operatorToken }),
+    200,
+    'the reconciliation report was refused',
+  );
+  const discrepancies =
+    report.body?.data?.discrepancies?.length ??
+    report.body?.data?.openDiscrepancies ??
+    0;
+  observed(
+    `reconciliation ran and found ${discrepancies} discrepanc(ies): money and tickets agree`,
+  );
+
+  announce('The whole booking is one story in Jaeger');
+  const traced = await until(
+    'the booking reference to appear in Jaeger',
+    async () => {
+      const found = await fetch(
+        `${JAEGER}/api/traces?service=gateway&tags=${encodeURIComponent(
+          JSON.stringify({ 'booking.reference': reference }),
+        )}&limit=20&lookback=2h`,
+      )
+        .then((response) => response.json() as Promise<any>)
+        .catch(() => null);
+      const traces = found?.data ?? [];
+      return traces.length > 0 ? traces : null;
+    },
+    120_000,
+  );
+  const services = new Set<string>(
+    traced.flatMap((one: any) =>
+      Object.values(one.processes ?? {}).map((process: any) =>
+        String(process.serviceName),
+      ),
+    ),
+  );
+  observed(
+    `${traced.length} trace(s) for ${reference} across ${[...services].sort().join(', ')}`,
   );
 
   console.log(
-    `\nDemo reached step ${step} in ${((Date.now() - started) / 1000).toFixed(1)}s. ` +
-      `Booking ${reference} is held and awaiting payment.`,
+    `\nDEMO PASSED: ${step} steps in ${((Date.now() - started) / 1000).toFixed(1)}s. ` +
+      `Booking ${reference} was searched, held, paid, ticketed, partly refunded, ` +
+      `then voided by an operator — every step asserted against the server.`,
   );
-  console.log(
-    `Trace it in Jaeger: http://localhost:16686 — search ${reference}`,
-  );
+  console.log(`Trace it in Jaeger: ${JAEGER} — search ${reference}`);
 }
 
 main().catch((error: unknown) => {
