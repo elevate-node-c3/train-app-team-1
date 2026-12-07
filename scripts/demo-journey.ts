@@ -20,15 +20,42 @@
  * script says so rather than failing obscurely.
  *
  * It needs a Stripe test key and outbound network — the PaymentIntent is real
- * and so is the charge, confirmed with a test card. It does **not** need the
- * Stripe CLI: the success event is signed with the secret payment verifies
+ * and so is the charge, confirmed with a saved test card. It does **not** need
+ * the Stripe CLI: the success event is signed with the secret payment verifies
  * against, which puts the same bytes on the wire as `stripe listen` would.
  * Without a usable key the run says so and stops, because a stack that
  * silently never confirms a payment is worse than one that refuses to start.
+ *
+ * Two steps of TA-117's journey are deliberately absent, so that their absence
+ * reads as a decision rather than an oversight:
+ *
+ * - **Setting a PIN.** No service offers one; it was never built. Nothing in
+ *   the acceptance criteria asks for it.
+ * - **The push arriving in a simulator.** A simulator is a device, not a
+ *   server, so a script cannot assert it. What the server owes is asserted
+ *   instead: the delay reaches the inbox and the unread count rises, and
+ *   `test/integration/notification-inbox.int-spec.ts` covers the token
+ *   fan-out behind it.
  */
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { seedDemoTrips } from '../apps/catalog/src/database/seeds/demo-trips.js';
+import { DEMO_TRAVELLER } from '../apps/identity/src/database/seeds/demo-traveller.js';
+
+/**
+ * `npm run demo -- --as-ahmed` runs the same journey as the seeded traveller
+ * instead of a new one, which is how the seed's story — his saved card, his
+ * tickets, his settled refund, his unread notifications — comes to exist. It is
+ * produced through the public API, so there is nothing to hand-write into
+ * booking, payment and notification and nothing to keep consistent by hand.
+ *
+ * It skips the four steps that need an account nobody has touched yet: the
+ * Arabic sign-up, the Mailpit code, the incomplete-profile refusal and saving
+ * the passengers. The seed already left him verified, bookable and with his
+ * three relatives saved, so those steps would have nothing to prove. Run the
+ * default once for them and this once for the story.
+ */
+const AS_AHMED = process.argv.includes('--as-ahmed');
 
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:3000';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
@@ -196,7 +223,7 @@ function compose(...args: string[]): string {
 }
 
 /**
- * Confirms the PaymentIntent at Stripe with a test card.
+ * Confirms a PaymentIntent or a SetupIntent at Stripe with a test card.
  *
  * Signing the webhook tells *our* system the charge succeeded; it does not
  * make Stripe capture anything. Skip this and every later refund fails with
@@ -208,11 +235,12 @@ function compose(...args: string[]): string {
  */
 const CONFIRM_AT_STRIPE = `
   const key = process.env.STRIPE_SECRET_KEY;
-  const body = new URLSearchParams({
-    payment_method: 'pm_card_visa',
-    return_url: 'https://example.test/return',
-  });
-  fetch('https://api.stripe.com/v1/payment_intents/' + process.env.INTENT_ID + '/confirm', {
+  const body = new URLSearchParams({ return_url: 'https://example.test/return' });
+  // Omitted when the intent already carries the saved card's payment method.
+  if (process.env.PAYMENT_METHOD) {
+    body.set('payment_method', process.env.PAYMENT_METHOD);
+  }
+  fetch('https://api.stripe.com/v1/' + process.env.INTENT_KIND + '/' + process.env.INTENT_ID + '/confirm', {
     method: 'POST',
     headers: {
       authorization: 'Bearer ' + key,
@@ -222,16 +250,19 @@ const CONFIRM_AT_STRIPE = `
   })
     .then(async (response) => {
       const text = await response.text();
-      let status = 'unparsed';
+      let parsed = null;
       try {
-        status = JSON.parse(text).status ?? 'absent';
-      } catch {
-        status = 'unparsed';
+        parsed = JSON.parse(text);
+      } catch {}
+      // Stripe's own refusal, or the demo is left guessing from a bare status.
+      if (!response.ok) {
+        process.stderr.write(parsed?.error?.message ?? text.slice(0, 500));
+        process.exit(1);
       }
       // The status alone. Printing the whole intent truncates past the one
       // field that matters, which is how this read went wrong the first time.
-      process.stdout.write(status);
-      process.exit(response.ok ? 0 : 1);
+      process.stdout.write(parsed?.status ?? 'absent');
+      process.exit(0);
     })
     .catch((error) => {
       process.stderr.write(String(error));
@@ -239,21 +270,36 @@ const CONFIRM_AT_STRIPE = `
     });
 `;
 
-function confirmAtStripe(intentId: string): string {
+/**
+ * `paymentMethod` is omitted when the intent already carries one, which is the
+ * case once the booking's payment was started with a saved card.
+ */
+function confirmAtStripe(
+  intentId: string,
+  expected: string,
+  options: {
+    kind?: 'payment_intents' | 'setup_intents';
+    paymentMethod?: string;
+  } = {},
+): string {
   const status = compose(
     'exec',
     '-T',
     '-e',
     `INTENT_ID=${intentId}`,
+    '-e',
+    `INTENT_KIND=${options.kind ?? 'payment_intents'}`,
+    '-e',
+    `PAYMENT_METHOD=${options.paymentMethod ?? ''}`,
     'payment',
     'node',
     '-e',
     CONFIRM_AT_STRIPE,
   ).trim();
 
-  if (status !== 'succeeded') {
+  if (status !== expected) {
     throw new DemoFailure(
-      `Stripe left the intent "${status}", so there would be no charge to refund later`,
+      `Stripe left the intent "${status}", not "${expected}"`,
     );
   }
   return status;
@@ -347,45 +393,61 @@ async function until<T>(
 
 async function main(): Promise<void> {
   // ── the traveller ───────────────────────────────────────────────────────
-  const email = `demo-${randomUUID()}@train.local`;
+  const email = AS_AHMED
+    ? DEMO_TRAVELLER.email
+    : `demo-${randomUUID()}@train.local`;
+  // Read the way the seed reads it, so the two cannot drift apart.
+  const password = AS_AHMED
+    ? (process.env[DEMO_TRAVELLER.passwordEnv] ??
+      DEMO_TRAVELLER.developmentPassword)
+    : PASSWORD;
 
-  announce('Sign up with Arabic as the account language');
-  const signUp = expect(
-    await call('/auth/sign-up', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: PASSWORD, language: 'ar' }),
-    }),
-    201,
-    'sign-up was refused',
-  );
-  observed(`account created, nothing published yet (${signUp.status})`);
+  if (AS_AHMED) {
+    announce('Sign in as the seeded traveller, whose story this run writes');
+  } else {
+    announce('Sign up with Arabic as the account language');
+    const signUp = expect(
+      await call('/auth/sign-up', {
+        method: 'POST',
+        body: JSON.stringify({ email, password, language: 'ar' }),
+      }),
+      201,
+      'sign-up was refused',
+    );
+    observed(`account created, nothing published yet (${signUp.status})`);
 
-  announce('The verification code reaches Mailpit within 30 seconds');
-  const code = await mailpitCode(email);
-  observed(`code delivered in ${((Date.now() - started) / 1000).toFixed(1)}s`);
+    announce('The verification code reaches Mailpit within 30 seconds');
+    const code = await mailpitCode(email);
+    observed(
+      `code delivered in ${((Date.now() - started) / 1000).toFixed(1)}s`,
+    );
 
-  announce('Verify the e-mail');
-  expect(
-    await call('/auth/verify-email', {
-      method: 'POST',
-      body: JSON.stringify({ email, code }),
-    }),
-    200,
-    'the code was refused',
-  );
-  observed('verified');
+    announce('Verify the e-mail');
+    expect(
+      await call('/auth/verify-email', {
+        method: 'POST',
+        body: JSON.stringify({ email, code }),
+      }),
+      200,
+      'the code was refused',
+    );
+    observed('verified');
 
-  announce('Sign in');
+    announce('Sign in');
+  }
+
   const signIn = expect(
     await call('/auth/sign-in', {
       method: 'POST',
-      body: JSON.stringify({ email, password: PASSWORD }),
+      body: JSON.stringify({ email, password }),
     }),
     200,
-    'sign-in was refused',
+    AS_AHMED
+      ? `sign-in as ${email} was refused; run the seeder first`
+      : 'sign-in was refused',
   );
   let token: string = signIn.body.data.tokens.accessToken;
-  observed('signed in');
+  observed(`signed in as ${email}`);
 
   // ── the profile gate ────────────────────────────────────────────────────
   announce("Search Alexandria → Ramsis on one of the demo's own days");
@@ -434,68 +496,124 @@ async function main(): Promise<void> {
       'and this day is the demo’s alone',
   );
 
-  announce('A hold is refused because the profile is incomplete');
-  const refused = await call('/bookings', {
-    method: 'POST',
-    token,
-    headers: { 'idempotency-key': randomUUID() },
-    body: JSON.stringify({
-      tripId: trips[0].tripId,
-      travelClassId: FIRST_CLASS,
-      originStationId: STATIONS.alexandria,
-      destinationStationId: STATIONS.ramsis,
-      passengerIds: [randomUUID()],
-    }),
-  });
-  if (refused.status === 201) {
-    throw new DemoFailure('an incomplete profile was allowed to hold seats');
+  announce('Search again, filtered by departure time and price');
+
+  /**
+   * The filters are asserted against the trip the plain search just returned,
+   * not against a hardcoded fare: a filter that only ever answers 200 proves
+   * nothing. So the ceiling is set at the trip's own fare, which must keep it,
+   * and then one piastre below it, which must remove it and say the filters
+   * did it rather than sending the traveller to another date.
+   */
+  const fare = trips[0].fare.amountMinor;
+  const filtered = async (query: string) =>
+    expect(
+      await call(
+        `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
+          `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}&${query}`,
+        { token },
+      ),
+      200,
+      `the filtered search (${query}) was refused`,
+    );
+
+  const kept = await filtered(
+    `departAfter=05:00&departBefore=07:00&maxFare=${fare}&sort=SEARCH_SORT_FARE_ASC`,
+  );
+  if ((kept.body.data.trips ?? []).length === 0) {
+    throw new DemoFailure(
+      `a 06:00 departure at ${fare} piastres was filtered out by a window ` +
+        'that contains it and a ceiling that equals its fare',
+      kept,
+    );
+  }
+
+  const removed = await filtered(
+    `departAfter=05:00&departBefore=07:00&maxFare=${fare - 1}`,
+  );
+  if (
+    (removed.body.data.trips ?? []).length > 0 ||
+    removed.body.data.emptyResult?.reason !==
+      'SEARCH_EMPTY_REASON_FILTERS_EXCLUDED_ALL'
+  ) {
+    throw new DemoFailure(
+      'a ceiling one piastre below the fare should empty the results and ' +
+        'blame the filters',
+      removed,
+    );
   }
   observed(
-    `refused ${refused.status} ${refused.body?.error?.code} — the gate is the token's claim, not a handler`,
+    `kept at ${fare} piastres in a 05:00-07:00 window, removed at ${fare - 1} ` +
+      'and the filters were blamed, not the date',
   );
 
-  announce('Complete the profile');
-  expect(
-    await call('/profile/complete', {
+  if (!AS_AHMED) {
+    announce('A hold is refused because the profile is incomplete');
+    const refused = await call('/bookings', {
       method: 'POST',
       token,
+      headers: { 'idempotency-key': randomUUID() },
       body: JSON.stringify({
-        fullName: 'Ahmed Hussein',
-        phoneNumber: phone(),
-        nationalId: nationalId(),
-        profileType: 'Regular',
-        nationality: 'Egyptian',
+        tripId: trips[0].tripId,
+        travelClassId: FIRST_CLASS,
+        originStationId: STATIONS.alexandria,
+        destinationStationId: STATIONS.ramsis,
+        passengerIds: [randomUUID()],
       }),
-    }),
-    200,
-    'completing the profile was refused',
-  );
-  // The bookable claim lives in the token, so a fresh one is required.
-  token = (
-    await call('/auth/sign-in', {
-      method: 'POST',
-      body: JSON.stringify({ email, password: PASSWORD }),
-    })
-  ).body.data.tokens.accessToken;
-  observed('profile complete, and a new token carries the bookable claim');
+    });
+    if (refused.status === 201) {
+      throw new DemoFailure('an incomplete profile was allowed to hold seats');
+    }
+    observed(
+      `refused ${refused.status} ${refused.body?.error?.code} — the gate is the token's claim, not a handler`,
+    );
 
-  announce('Save three passengers');
-  const passengerIds: string[] = [];
-  for (const name of ['Ahmed Hussein', 'Mona Hussein', 'Youssef Hussein']) {
+    announce('Complete the profile');
     expect(
-      await call('/passengers', {
+      await call('/profile/complete', {
         method: 'POST',
         token,
         body: JSON.stringify({
-          fullName: name,
+          fullName: 'Ahmed Hussein',
+          phoneNumber: phone(),
           nationalId: nationalId(),
           profileType: 'Regular',
+          nationality: 'Egyptian',
         }),
       }),
-      201,
-      `saving passenger ${name} was refused`,
+      200,
+      'completing the profile was refused',
     );
+    // The bookable claim lives in the token, so a fresh one is required.
+    token = (
+      await call('/auth/sign-in', {
+        method: 'POST',
+        body: JSON.stringify({ email, password }),
+      })
+    ).body.data.tokens.accessToken;
+    observed('profile complete, and a new token carries the bookable claim');
+
+    announce('Save three passengers');
+    for (const name of ['Ahmed Hussein', 'Mona Hussein', 'Youssef Hussein']) {
+      expect(
+        await call('/passengers', {
+          method: 'POST',
+          token,
+          body: JSON.stringify({
+            fullName: name,
+            nationalId: nationalId(),
+            profileType: 'Regular',
+          }),
+        }),
+        201,
+        `saving passenger ${name} was refused`,
+      );
+    }
+  } else {
+    announce('The seeded profile is already complete, with its passengers');
   }
+
+  const passengerIds: string[] = [];
   const listed = expect(
     await call('/passengers', { token }),
     200,
@@ -510,7 +628,11 @@ async function main(): Promise<void> {
       listed,
     );
   }
-  observed(`three passengers saved: ${passengerIds.length} listed`);
+  observed(
+    AS_AHMED
+      ? `${passengerIds.length} seeded passengers listed back`
+      : `three passengers saved: ${passengerIds.length} listed`,
+  );
 
   // ── the trip ────────────────────────────────────────────────────────────
   announce('The trip reports its seats and its stops');
@@ -713,12 +835,37 @@ async function main(): Promise<void> {
   }
   observed(`payment answered ${cards.status}`);
 
-  announce('Start the payment and let Stripe create the intent');
+  announce('Save a card, the way a traveller does before paying');
+  const setup = expect(
+    await call('/saved-cards/setup', { method: 'POST', token }),
+    201,
+    'creating the setup intent was refused',
+  );
+  confirmAtStripe(setup.body.data.setupIntentId, 'succeeded', {
+    kind: 'setup_intents',
+    paymentMethod: 'pm_card_visa',
+  });
+  const saved = expect(
+    await call('/saved-cards/confirm', {
+      method: 'POST',
+      token,
+      body: JSON.stringify({ setupIntentId: setup.body.data.setupIntentId }),
+    }),
+    200,
+    'confirming the saved card was refused',
+  );
+  const card = saved.body.data.card;
+  if (!card?.id || card.canPay !== true) {
+    throw new DemoFailure('the saved card cannot be paid with', saved);
+  }
+  observed(`saved ${card.brand} ending ${card.last4}, and it can pay`);
+
+  announce('Start the payment with the saved card');
   const startedPayment = expect(
     await call(`/bookings/${reference}/payment`, {
       method: 'POST',
       token,
-      body: JSON.stringify({}),
+      body: JSON.stringify({ savedCardId: card.id }),
     }),
     200,
     'starting the payment was refused',
@@ -727,21 +874,48 @@ async function main(): Promise<void> {
     'payment to create the Stripe PaymentIntent',
     () => {
       const row = paymentQuery(
-        `SELECT stripe_payment_intent_id || '|' || amount_piastres
+        `SELECT stripe_payment_intent_id || '|' || amount_piastres || '|' ||
+                coalesce(stripe_payment_method_id, '') || '|' || coalesce(card_last4, '')
            FROM payment_charge WHERE booking_reference = '${reference}'`,
       );
-      const [id, amount] = row.split('|');
-      return id?.startsWith('pi_') ? { id, amount: Number(amount) } : null;
+      const [id, amount, paymentMethod, last4] = row.split('|');
+      return id?.startsWith('pi_')
+        ? { id, amount: Number(amount), paymentMethod, last4 }
+        : null;
     },
     120_000,
   );
+  // The saved card must be the one on the charge, or "pay with a saved card"
+  // is a button that quietly charges something else.
+  if (charge.last4 !== card.last4 || !charge.paymentMethod) {
+    throw new DemoFailure(
+      `the charge records card ${charge.last4 || 'none'}, not the saved ${card.last4}`,
+    );
+  }
   observed(
-    `intent ${charge.id} for ${charge.amount} piastres ` +
-      `(booking total ${startedPayment.body.data.totalPiastres})`,
+    `intent ${charge.id} for ${charge.amount} piastres on the saved card ` +
+      `ending ${charge.last4} (booking total ${startedPayment.body.data.totalPiastres})`,
   );
 
-  announce('Pay the intent at Stripe with a test card');
-  observed(`Stripe reports the intent ${confirmAtStripe(charge.id)}`);
+  announce('A 3-D Secure card leaves the intent needing authentication');
+  /**
+   * The hold's five-minute extension (BR-26, D3) exists for this pause. Stripe
+   * answers `requires_action` rather than an error, which is why the demo
+   * asserts the status instead of expecting the call to fail.
+   */
+  confirmAtStripe(charge.id, 'requires_action', {
+    paymentMethod: 'pm_card_authenticationRequired',
+  });
+  observed('Stripe reports requires_action, so the charge is not captured yet');
+
+  announce('Pay the intent with the saved card');
+  // Named explicitly: the 3-D Secure attempt above left its own card on the
+  // intent, and retrying that one would only ask for authentication again.
+  observed(
+    `Stripe reports the intent ${confirmAtStripe(charge.id, 'succeeded', {
+      paymentMethod: charge.paymentMethod,
+    })}`,
+  );
 
   announce('Confirm the charge, as the Stripe webhook does');
   confirmCharge(charge.id, charge.amount);
