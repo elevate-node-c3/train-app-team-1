@@ -19,6 +19,11 @@
  *
  * Identifiers are resolved by importing the contracts, not by parsing them, so
  * a renamed constant is a resolution failure rather than a silent miss.
+ *
+ * This half needs no stack, so it runs on every build. The half it cannot
+ * answer — whether a registered consumer actually reached the broker — is
+ * `test/e2e/event-catalogue-bindings.e2e-spec.ts`, which reads the live
+ * bindings and uses `documented()` from here to read the same table.
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, posix, relative, resolve } from 'node:path';
@@ -124,6 +129,20 @@ const CONSUMES = /(?:^|[^\w.])eventType:\s*(EVENT_TYPES\.\w+|[A-Z][A-Z0-9_]*)/g;
  */
 const CONSUMES_VIA_QUEUE_MAP =
   /\[(EVENT_TYPES\.\w+|[A-Z][A-Z0-9_]*)\]:\s*['"]/g;
+/**
+ * And catalog's cache invalidation maps an array of `[event, queue]` pairs,
+ * building the subscription with shorthand properties:
+ *
+ *   ...[[HOLD_HELD_EVENT_TYPE, CATALOG_HOLD_HELD_QUEUE], …]
+ *     .map(([eventType, queueName]) => ({ eventType, queueName, … }))
+ *
+ * So the text `eventType:` never appears next to a constant, and both patterns
+ * above miss all four of catalog's hold consumers — this check reported "every
+ * consumer matches the code" while the catalogue credited them to booking
+ * alone. The live-binding e2e spec is what caught it.
+ */
+const CONSUMES_VIA_QUEUE_PAIR =
+  /\[\s*(EVENT_TYPES\.\w+|[A-Z][A-Z0-9_]*_EVENT_TYPE)\s*,\s*[A-Z][A-Z0-9_]*\s*\]/g;
 
 export function scan(constants: Map<string, string>): {
   flows: Map<string, Flow>;
@@ -162,6 +181,7 @@ export function scan(constants: Map<string, string>): {
         [PUBLISHES, 'producers'],
         [CONSUMES, 'consumers'],
         [CONSUMES_VIA_QUEUE_MAP, 'consumers'],
+        [CONSUMES_VIA_QUEUE_PAIR, 'consumers'],
       ] as const) {
         pattern.lastIndex = 0;
         let match: RegExpExecArray | null;

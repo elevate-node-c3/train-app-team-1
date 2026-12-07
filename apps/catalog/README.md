@@ -52,8 +52,17 @@ enrich a view, so catalog falls back to its own snapshot rather than failing.
 | ------------------------------------- | --------------------------------------------------------- |
 | `inventory.seat.availability-changed` | bumps the availability version for a trip                 |
 | `inventory.trip.seats-closed`         | drops a sold-out trip from search                         |
+| `inventory.hold.held`                 | a hold changes the seats search may offer                 |
+| `inventory.hold.released`             | the seats are offerable again                             |
+| `inventory.hold.expired`              | the same, once a hold times out                           |
+| `inventory.hold.extended`             | the hold still stands, so the invalidation still applies  |
 | `booking.trip-cancellation.finished`  | records that every ticket on a cancelled trip was handled |
 | `booking.trip-delay.counted`          | the delay's effect on bookings                            |
+
+The four hold events share one handler and one queue each, in
+[the invalidation module](src/modules/invalidation/invalidation.module.ts),
+because what they have in common is the only thing search cares about: the
+number of seats on offer for that trip has moved.
 
 Catalog also consumes its **own** `catalog.fare.changed`,
 `catalog.station.changed`, `catalog.timetable.published`,

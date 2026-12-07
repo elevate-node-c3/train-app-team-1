@@ -3,7 +3,10 @@
 Every domain event the platform publishes, who publishes it, and who consumes
 it. `npm run check:catalogue:events` compares this table with the source on
 both sides and fails the build when they disagree, so a stale row cannot
-survive a merge.
+survive a merge. `test/e2e/event-catalogue-bindings.e2e-spec.ts` then compares
+it with the **running broker**, because a subscription that exists in the
+source but never reaches RabbitMQ binds nothing, and an event with no binding
+is dropped by the exchange without an error anywhere.
 
 Routing keys are `producer.aggregate.action` without a version. A breaking
 change gets a new key rather than a new shape on the old one, so old and new
@@ -49,10 +52,10 @@ its own `processed_event` table, so a duplicate delivery does the work once.
 | `identity.profile.completed`                  | identity     | notification                              |
 | `identity.session.revoked`                    | identity     | gateway                                   |
 | `identity.verification-code.issued`           | identity     | notification                              |
-| `inventory.hold.expired`                      | inventory    | booking                                   |
-| `inventory.hold.extended`                     | inventory    | booking                                   |
-| `inventory.hold.held`                         | inventory    | booking                                   |
-| `inventory.hold.released`                     | inventory    | booking                                   |
+| `inventory.hold.expired`                      | inventory    | booking, catalog                          |
+| `inventory.hold.extended`                     | inventory    | booking, catalog                          |
+| `inventory.hold.held`                         | inventory    | booking, catalog                          |
+| `inventory.hold.released`                     | inventory    | booking, catalog                          |
 | `inventory.seat.availability-changed`         | inventory    | catalog                                   |
 | `inventory.trip.publication-refused`          | inventory    | -                                         |
 | `inventory.trip.seats-closed`                 | inventory    | booking, catalog                          |
