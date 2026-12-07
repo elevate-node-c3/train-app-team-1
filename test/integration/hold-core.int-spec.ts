@@ -24,6 +24,7 @@ import {
   inventoryDataSource,
   truncateInventory,
 } from './support/inventory-database.js';
+import { truncateBounded } from './support/truncate.js';
 
 const STATIONS = [
   '20000000-0000-4000-8000-000000000000',
@@ -162,7 +163,9 @@ function request(
 }
 
 async function resetHolds(): Promise<void> {
-  await source.query(
+  await truncateBounded(
+    source,
+    'inventory',
     `TRUNCATE TABLE
        seat_hold_assignment,
        seat_hold_leg,

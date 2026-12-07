@@ -41,6 +41,7 @@ import {
   paymentDataSource,
   truncatePayment,
 } from './support/payment-database.js';
+import { truncateBounded } from './support/truncate.js';
 import { migrations as notificationMigrations } from '../../apps/notification/src/database/migrations/index.js';
 import { NotificationInboxEntity } from '../../apps/notification/src/modules/trip-notifications/entities/notification-inbox.entity.js';
 import { PushDeliveryEntity } from '../../apps/notification/src/modules/trip-notifications/entities/push-delivery.entity.js';
@@ -187,11 +188,17 @@ describe('Trip disruption fan-out, delays, fees & notifications (integration)', 
     await redis.onModuleInit();
 
     await truncateCatalog(catalogDs);
-    await catalogDs.query('TRUNCATE TABLE outbox_event, processed_event');
+    await truncateBounded(
+      catalogDs,
+      'catalog',
+      'TRUNCATE TABLE outbox_event, processed_event',
+    );
     await truncateInventory(inventoryDs);
     await truncateBooking(bookingDs);
     await truncatePayment(paymentDs);
-    await notificationDs.query(
+    await truncateBounded(
+      notificationDs,
+      'notification',
       'TRUNCATE TABLE trip_reminder_ticket, trip_reminder, push_delivery, notification_inbox, device_push_token, notification_delivery_failure, traveller_profile, outbox_event, processed_event',
     );
   });

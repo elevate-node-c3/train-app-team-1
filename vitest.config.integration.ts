@@ -32,6 +32,9 @@ export default defineConfig({
       'test/integration/reconciliation-and-sweeper.int-spec.ts',
       'test/integration/dead-letters-replay.int-spec.ts',
     ],
+    // The tier owns these databases; a running service competes for the rows
+    // it counts. Refuse once, up front, rather than per spec.
+    globalSetup: ['./test/integration/support/require-services-stopped.ts'],
     // Shared database cleanup requires sequential test files.
     fileParallelism: false,
     // Allow time for first-run migrations.

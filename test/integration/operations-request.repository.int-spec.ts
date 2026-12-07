@@ -10,6 +10,7 @@ import {
   catalogDataSource,
   closeCatalogDataSource,
 } from './support/catalog-database.js';
+import { truncateBounded } from './support/truncate.js';
 
 /**
  * Use real TypeOrmUnitOfWork transactions and Postgres primary-key enforcement;
@@ -28,7 +29,7 @@ describe('the operations request store', () => {
   });
 
   beforeEach(async () => {
-    await source.query('TRUNCATE TABLE operations_request');
+    await truncateBounded(source, 'catalog', 'TRUNCATE TABLE operations_request');
   });
 
   afterAll(async () => {

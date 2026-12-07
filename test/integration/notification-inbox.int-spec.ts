@@ -13,6 +13,7 @@ import { PushDeliveryEntity } from '../../apps/notification/src/modules/trip-not
 import { TripReminderEntity } from '../../apps/notification/src/modules/trip-notifications/entities/trip-reminder.entity.js';
 import { NotificationInboxRepository } from '../../apps/notification/src/modules/trip-notifications/notification-inbox.repository.js';
 import { NOTIFICATION_KINDS } from '../../apps/notification/src/modules/trip-notifications/notification-kinds.js';
+import { truncateBounded } from './support/truncate.js';
 
 const NOTIFICATION_DATABASE_URL =
   process.env.NOTIFICATION_TEST_DATABASE_URL ??
@@ -77,7 +78,9 @@ describe('notification inbox (real Postgres)', () => {
   });
 
   beforeEach(async () => {
-    await ds.query(
+    await truncateBounded(
+      ds,
+      'notification',
       'TRUNCATE TABLE trip_reminder_ticket, notification_inbox, push_delivery, trip_reminder, device_push_token, notification_delivery_failure',
     );
   });

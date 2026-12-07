@@ -12,6 +12,7 @@ import { SeatHoldPassengerEntity } from '../../../apps/inventory/src/modules/sea
 import { SeatHoldLegEntity } from '../../../apps/inventory/src/modules/seat-hold/entities/seat-hold-leg.entity.js';
 import { SeatHoldAssignmentEntity } from '../../../apps/inventory/src/modules/seat-hold/entities/seat-hold-assignment.entity.js';
 import { assertReachable, countStatements } from './catalog-database.js';
+import { truncateBounded } from './truncate.js';
 
 export { countStatements };
 
@@ -119,5 +120,9 @@ export async function closeInventoryDataSource(): Promise<void> {
  * Truncate in one transaction. Caller-supplied UUIDs need no RESTART IDENTITY.
  */
 export async function truncateInventory(source: DataSource): Promise<void> {
-  await source.query(`TRUNCATE TABLE ${INVENTORY_TABLES.join(', ')} CASCADE`);
+  await truncateBounded(
+    source,
+    'inventory',
+    `TRUNCATE TABLE ${INVENTORY_TABLES.join(', ')} CASCADE`,
+  );
 }

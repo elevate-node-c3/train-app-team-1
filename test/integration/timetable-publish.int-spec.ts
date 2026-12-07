@@ -33,6 +33,7 @@ import {
   CATALOG_TABLES,
   closeCatalogDataSource,
 } from './support/catalog-database.js';
+import { truncateBounded } from './support/truncate.js';
 
 /**
  * Version, stops, fares, audit, outbox and idempotency key must commit together.
@@ -147,7 +148,9 @@ describe('publishing a timetable version', () => {
 
   beforeEach(async () => {
     // TRUNCATE bypasses the append-only audit trigger that rejects DELETE.
-    await source.query(
+    await truncateBounded(
+      source,
+      'catalog',
       `TRUNCATE TABLE ${CATALOG_TABLES.join(', ')}, operations_audit, operations_request, outbox_event CASCADE`,
     );
     await seedCatalogue(source);

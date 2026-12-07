@@ -19,6 +19,7 @@ import { TrainEntity } from '../../../apps/catalog/src/modules/trains/entities/t
 import { TrainTypeEntity } from '../../../apps/catalog/src/modules/trains/entities/train-type.entity.js';
 import { TravelClassEntity } from '../../../apps/catalog/src/modules/trains/entities/travel-class.entity.js';
 import { TripStopEntity } from '../../../apps/catalog/src/modules/trips/entities/trip-stop.entity.js';
+import { truncateBounded } from './truncate.js';
 
 /**
  * Use the override's host port and catalog role, not the superuser,
@@ -205,5 +206,9 @@ export async function countStatements<T>(
  * Truncate in one transaction. Caller-supplied UUIDs need no RESTART IDENTITY.
  */
 export async function truncateCatalog(source: DataSource): Promise<void> {
-  await source.query(`TRUNCATE TABLE ${CATALOG_TABLES.join(', ')} CASCADE`);
+  await truncateBounded(
+    source,
+    'catalog',
+    `TRUNCATE TABLE ${CATALOG_TABLES.join(', ')} CASCADE`,
+  );
 }

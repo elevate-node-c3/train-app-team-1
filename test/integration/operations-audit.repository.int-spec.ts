@@ -12,6 +12,7 @@ import {
   catalogDataSource,
   closeCatalogDataSource,
 } from './support/catalog-database.js';
+import { truncateBounded } from './support/truncate.js';
 
 /**
  * Use real Postgres transactions to verify append honors ctx and rolls back
@@ -51,7 +52,9 @@ describe('the operations audit trail', () => {
 
   beforeEach(async () => {
     // TRUNCATE bypasses the append-only trigger that rejects DELETE.
-    await source.query(
+    await truncateBounded(
+      source,
+      'catalog',
       'TRUNCATE TABLE operations_audit_outcome, operations_audit',
     );
   });
