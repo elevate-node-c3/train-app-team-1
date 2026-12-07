@@ -59,6 +59,25 @@ docker compose run --rm seeder
 It seeds every service's database -- the BR-01 operator and conductor, catalog's
 network, and its trips -- and is safe to run again: nothing is duplicated.
 
+**Re-running it does not restore spent data.** The seeds skip rows that already
+exist, so a trip an operator cancelled stays cancelled and a delayed trip keeps
+its delay. Deleting and re-inserting them would be worse, not better: a trip
+reaches inventory as an event keyed on its id, and inventory will not rebuild
+one it already has, so catalog would offer a trip whose seats are still closed
+and every hold on it would fail.
+
+For genuinely fresh data, drop the volumes:
+
+```bash
+npm run reset
+```
+
+That is `docker compose down -v`, `up -d --wait`, then the seeder — the only
+sequence that leaves every service's copy consistent, because inventory starts
+empty too. Nothing needs it for a normal run: the demo seeds
+[its own trips](apps/catalog/src/database/seeds/demo-trips.ts) and the e2e
+specs reset what they consume.
+
 Infrastructure defaults are also provided in `docker-compose.yml`. Private
 MT-02 service credentials and passenger-token keys have no development fallback;
 provision them explicitly before enabling `HOLD_CREATION_ENABLED`.

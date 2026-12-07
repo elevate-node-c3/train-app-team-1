@@ -1,4 +1,5 @@
-// Seeds can run again without adding duplicate rows.
+// Clears the trip state it owns, then seeds. Running it again gives trips that
+// are new, not trips that were skipped because they already existed.
 // Separate processes let each seed use its own DATABASE_URL.
 
 import { spawn } from 'node:child_process';
@@ -21,6 +22,11 @@ const SEEDS = [
     name: 'identity: staff accounts',
     database: 'identity',
     script: 'dist/apps/identity/src/database/seeds/staff-accounts.seed.js',
+  },
+  {
+    name: 'identity: demo traveller and saved passengers',
+    database: 'identity',
+    script: 'dist/apps/identity/src/database/seeds/demo-traveller.seed.js',
   },
   {
     name: 'catalog: network, timetable and generated trips',
@@ -97,8 +103,81 @@ function run({ name, database, script }) {
   });
 }
 
+
+/**
+ * Tables emptied before seeding, children before parents.
+ *
+ * The seeds themselves skip rows that already exist, so without this a trip an
+ * operator cancelled stays cancelled and a delayed one keeps its delay — the
+ * data is there, just spent.
+ *
+ * Both copies go, not only catalog's. A trip reaches inventory as an event
+ * keyed on the trip id; inventory builds seats only when its apply returns
+ * `created`, and the seed's event ids are fixed. So a trip id inventory
+ * already holds comes back skipped, with its old seats and its closed flag,
+ * and the republished event is recognised by `processed_event` before it is
+ * even read. Clear catalog alone and catalog offers a fresh trip whose seats
+ * are still closed — the one state worse than stale.
+ *
+ * Left alone on purpose:
+ * - the network (stations, trains, timetables, fares): nothing spends it, and
+ *   re-seeding it is idempotent;
+ * - accounts: a reviewer's traveller survives a re-seed;
+ * - bookings, tickets and refunds: deleting someone's ticket or a refund
+ *   record to tidy up a fixture is not a trade a seed script gets to make.
+ */
+const CLEARED = [
+  { database: 'catalog', tables: ['trip_stop', 'dated_trip', 'outbox_event'] },
+  {
+    database: 'inventory',
+    tables: [
+      'seat_hold_assignment',
+      'seat_hold_leg',
+      'seat_hold_passenger',
+      'seat_hold_group',
+      'seat_hold_owner_guard',
+      'seat_occupation',
+      'trip_seat',
+      'trip_coach',
+      'trip_stop',
+      'inventory_trip',
+      'processed_event',
+      'outbox_event',
+    ],
+  },
+];
+
+/**
+ * Deletes rather than truncates, so foreign keys decide the order rather than
+ * CASCADE taking the network with it. A table the migrations have not created
+ * yet is nothing to clear, and is not waited for either: on a first `up`,
+ * inventory may not have migrated, and seeding should not stall for it.
+ */
+async function clearSeedData() {
+  for (const { database, tables } of CLEARED) {
+    const cleared = [];
+
+    for (const table of tables) {
+      try {
+        const { rowCount } = await query(database, `DELETE FROM "${table}"`);
+        if (rowCount > 0) cleared.push(`${table} ${rowCount}`);
+      } catch (error) {
+        if (!/does not exist/i.test(error.message)) throw error;
+      }
+    }
+
+    console.log(
+      cleared.length > 0
+        ? `seed-all: cleared ${database} — ${cleared.join(', ')}`
+        : `seed-all: ${database} had nothing to clear`,
+    );
+  }
+}
+
 async function main() {
   const waitedFor = new Set();
+
+  await clearSeedData();
 
   for (const seed of SEEDS) {
     if (!waitedFor.has(seed.database)) {
@@ -108,7 +187,7 @@ async function main() {
     await run(seed);
   }
 
-  console.log('\nseed-all: done. Running it again changes nothing.');
+  console.log('\nseed-all: done. Every trip is new.');
 }
 
 main().catch((error) => {
