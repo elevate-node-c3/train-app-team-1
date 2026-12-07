@@ -828,15 +828,29 @@ async function main(): Promise<void> {
     200,
     'the inbox was refused',
   );
-  const entries: any[] = inbox.body?.data?.notifications ?? [];
-  if (entries.length !== 0) {
+  /**
+   * Nothing about *this* booking, rather than an empty inbox.
+   *
+   * The field is `items`; this read `notifications`, so it was always comparing
+   * an empty array to zero and could never have failed. And emptiness is the
+   * wrong question anyway: `--as-ahmed` signs in as a traveller who has been
+   * here before, so his earlier entries are expected. What must be true is
+   * that a held, unpaid booking has notified nobody about itself.
+   */
+  const entries: any[] = inbox.body?.data?.items ?? [];
+  const aboutThisBooking = entries.filter((entry) =>
+    JSON.stringify(entry).includes(reference),
+  );
+  if (aboutThisBooking.length !== 0) {
     throw new DemoFailure(
-      `a traveller who only holds seats received ${entries.length} notification(s)`,
+      `a booking that is only held produced ${aboutThisBooking.length} ` +
+        `notification(s): ${aboutThisBooking.map((e) => e.kind).join(', ')}`,
       inbox,
     );
   }
   observed(
-    'inbox empty, which is right: a delay notifies ticket holders, and this ' +
+    `nothing in the inbox about ${reference} yet (${entries.length} older ` +
+      'entr(ies)), which is right: a delay notifies ticket holders, and this ' +
       'booking is held and unpaid',
   );
 
@@ -1012,20 +1026,30 @@ async function main(): Promise<void> {
   );
 
   announce('The confirmation e-mail is in Mailpit');
+  /**
+   * Matched on the booking reference in the subject, not on a message count.
+   * Counting assumed the verification code was the first of two, which is only
+   * true of a traveller who just signed up — `--as-ahmed` never gets a code,
+   * so the count never reached two. It was also the weaker check either way:
+   * two stale messages to a fixed address satisfy it with no confirmation
+   * among them, and the code's own arrival is asserted at step 2.
+   */
   await until(
-    'a confirmation e-mail beside the verification code',
+    `a confirmation e-mail naming booking ${reference}`,
     async () => {
       const inbox = await fetch(`${MAILPIT}/api/v1/messages?limit=200`)
         .then((response) => response.json() as Promise<any>)
         .catch(() => null);
-      const found = (inbox?.messages ?? []).filter((message: any) =>
-        message.To?.some((to: any) => to.Address === email),
+      const found = (inbox?.messages ?? []).filter(
+        (message: any) =>
+          message.To?.some((to: any) => to.Address === email) &&
+          (message.Subject ?? '').includes(reference),
       );
-      return found.length >= 2 ? found : null;
+      return found.length > 0 ? found : null;
     },
     60_000,
   );
-  observed('the traveller has both the code and the confirmation');
+  observed(`the confirmation for ${reference} is in Mailpit`);
 
   announce('The inbox records the booking and the unread count rises');
   const unread = await until(
