@@ -26,6 +26,20 @@ regexes = [
   '''(pi|seti)_123_secret_[A-Za-z0-9]+''',
   # token=abc123def456, an example URL in a retired README
   '''abc123def456''',
+
+  # The two fixtures below are the awkward ones, so they are exact literals
+  # rather than patterns: nothing else can slip through them.
+  #
+  # `redactPii` and `scan:logs` exist to catch a *live* Stripe key and a real
+  # JWT, so the tests that prove they work have to contain both shapes. Making
+  # the fixtures tamer would make the tests prove less — that a test key is
+  # redacted, which is not the case anyone cares about. The literal is 24
+  # characters after the prefix where a real Stripe key is over a hundred, so
+  # it could not be a working key even if it leaked.
+  #
+  # libs/common/src/logging/pii-redactor.spec.ts, test/unit/scan-logs-for-pii.spec.ts
+  '''sk_live_51HxQ2mKpLmNvB8cXyZ7w''',
+  '''eyJhbGciOiJSUzI1NiIs\.eyJzdWIiOiJhYmMxMjMi\.c2lnbmF0dXJlLWhlcmU''',
 ]
 
 paths = [
