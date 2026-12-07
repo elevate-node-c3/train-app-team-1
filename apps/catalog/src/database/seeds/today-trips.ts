@@ -20,13 +20,6 @@ import {
 
 const CATALOG_DATABASE_URL = seedDatabaseUrlFromEnv();
 
-/**
- * Days after the search date that also carry an Alexandria -> Ramsis trip.
- * The search assertions all use the search date itself, which is left exactly
- * as it was; these are only for journeys that consume a trip.
- */
-const SPARE_DEMO_DAYS = 6;
-
 /** Keep IDs separate from the shared fixture and load specs. */
 function e2eUuid(group: number, item: number): string {
   return `0000${String(group).padStart(4, '0')}-0000-4000-8000-${String(
@@ -65,12 +58,6 @@ export async function seedSearchE2e(): Promise<E2eSearchFixture> {
   try {
     await insertNetwork(source);
     await insertDatedTrips(source, searchDate);
-    // Six spare days after it. A demo that cancels a trip spends one per run,
-    // and `status = 'cancelled'` is not something an idempotent seed can take
-    // back, so without these the journey is a one-shot.
-    for (let day = 1; day <= SPARE_DEMO_DAYS; day += 1) {
-      await insertDatedTrips(source, addCivilDays(searchDate, day), day + 1);
-    }
     await insertFilterPairTrips(source, searchDate);
     await insertReturnTrips(source, searchDate, returnDate);
 
@@ -362,15 +349,17 @@ async function insertNetwork(source: DataSource): Promise<void> {
   );
 }
 
-/** Use explicit Cairo offsets so the host timezone cannot change seeded instants. */
-async function insertDatedTrips(
+/**
+ * One Alexandria -> Ramsis service on one date, with explicit Cairo offsets so
+ * the host timezone cannot change the seeded instants.
+ *
+ * `dayNumber` namespaces the row ids, so callers can lay down more than one
+ * without colliding: 1 is the date every search assertion uses, and
+ * `demo-trips.ts` takes a block of its own well clear of it.
+ */
+export async function insertDatedTrips(
   source: DataSource,
   serviceDate: string,
-  /**
-   * 1 is the date every search assertion uses. 2 and up are the spare days
-   * the demo needs: it cancels the trip it booked, which cannot be undone by
-   * re-running an idempotent seed, so a second run needs a day of its own.
-   */
   dayNumber = 1,
 ): Promise<void> {
   const tripId = e2eUuid(80, dayNumber);

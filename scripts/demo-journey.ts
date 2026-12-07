@@ -9,11 +9,14 @@
  * on trust and nothing is edited in a database to make a step work. A step
  * that cannot pass stops the run and says which server answer was wrong.
  *
- * It runs twice in a row without a reset. The traveller is new each time, and
- * the journey takes a day of its own from the six the seed keeps spare: it
- * cancels the trip it books, and no idempotent seed can un-cancel a trip. Day
- * three, which every search assertion in the test suite uses, is never
- * touched. After six runs the stack needs `docker compose down -v`, and the
+ * It runs twice in a row without a reset, and it touches nothing anything
+ * else reads. The traveller is new each time, and the trips are the demo's
+ * own: `seedDemoTrips` lays down six days from day ten, in their own block of
+ * row ids, and the journey spends one per run. That matters because it
+ * cancels the trip it books, and `status = 'cancelled'` is not something an
+ * idempotent seed can take back — on the shared fixture's day three, where
+ * every search assertion in the test suite sits, one run would break the
+ * suite. After six runs the stack needs `docker compose down -v`, and the
  * script says so rather than failing obscurely.
  *
  * It needs a Stripe test key and outbound network — the PaymentIntent is real
@@ -25,6 +28,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
+import { seedDemoTrips } from '../apps/catalog/src/database/seeds/demo-trips.js';
 
 const GATEWAY = process.env.GATEWAY_URL ?? 'http://localhost:3000';
 const MAILPIT = process.env.MAILPIT_URL ?? 'http://127.0.0.1:8025';
@@ -218,7 +222,15 @@ const CONFIRM_AT_STRIPE = `
   })
     .then(async (response) => {
       const text = await response.text();
-      process.stdout.write(response.status + ' ' + text.slice(0, 400));
+      let status = 'unparsed';
+      try {
+        status = JSON.parse(text).status ?? 'absent';
+      } catch {
+        status = 'unparsed';
+      }
+      // The status alone. Printing the whole intent truncates past the one
+      // field that matters, which is how this read went wrong the first time.
+      process.stdout.write(status);
       process.exit(response.ok ? 0 : 1);
     })
     .catch((error) => {
@@ -228,7 +240,7 @@ const CONFIRM_AT_STRIPE = `
 `;
 
 function confirmAtStripe(intentId: string): string {
-  const answer = compose(
+  const status = compose(
     'exec',
     '-T',
     '-e',
@@ -237,11 +249,11 @@ function confirmAtStripe(intentId: string): string {
     'node',
     '-e',
     CONFIRM_AT_STRIPE,
-  );
-  const status = /"status":\s*"(\w+)"/.exec(answer)?.[1] ?? 'unknown';
+  ).trim();
+
   if (status !== 'succeeded') {
     throw new DemoFailure(
-      `Stripe left the intent ${status}, so there is no charge to refund later: ${answer.slice(0, 300)}`,
+      `Stripe left the intent "${status}", so there would be no charge to refund later`,
     );
   }
   return status;
@@ -376,21 +388,27 @@ async function main(): Promise<void> {
   observed('signed in');
 
   // ── the profile gate ────────────────────────────────────────────────────
-  announce('Search Alexandria → Ramsis with the profile still incomplete');
+  announce("Search Alexandria → Ramsis on one of the demo's own days");
 
   /**
-   * Days four to nine, never day three.
+   * The demo's trips, never the fixture's.
    *
-   * This journey cancels the trip it books, and `status = 'cancelled'` is not
-   * something re-running an idempotent seed can take back — so each run has
-   * to spend a day of its own. Day three is the one every search assertion in
-   * the test suite uses, and is left alone.
+   * This journey cancels the trip it books, so it must not spend a trip
+   * anything else reads: the test suite's search assertions all sit on day
+   * three. `seedDemoTrips` lays down six days from day ten, one per run, and
+   * is idempotent — so this is safe to call every time and the first day
+   * still bookable is the one to use.
    */
+  const demo = await seedDemoTrips();
+  observed(
+    `the demo owns ${demo.dates.length} day(s): ${demo.dates.join(', ')}`,
+  );
+
   let searchDate = '';
   let trips: any[] = [];
   let search = await call('/health/ready');
-  for (let days = 4; days <= 9 && trips.length === 0; days += 1) {
-    searchDate = cairoDateIn(days);
+  for (const candidate of demo.dates) {
+    searchDate = candidate;
     search = await call(
       `/trips/search?from=${STATIONS.alexandria}&to=${STATIONS.ramsis}` +
         `&departureDate=${searchDate}&travelClassId=${FIRST_CLASS}`,
@@ -398,22 +416,22 @@ async function main(): Promise<void> {
     );
     expect(search, 200, 'search was refused to a signed-in traveller');
     trips = search.body?.data?.trips ?? [];
+    if (trips.length > 0) break;
   }
 
   if (trips.length === 0) {
     throw new DemoFailure(
-      'no bookable trip on any of the next six days. The seeder runs the ' +
-        'compiled seed from dist/, so a seed change needs its image rebuilt:\n' +
-        '        docker compose run --rm --build seeder\n' +
-        '      The seed is idempotent, so that adds the missing days without ' +
-        'a reset. If six runs have each cancelled a day, there is nothing ' +
-        'left to spend and the stack needs `docker compose down -v` first',
+      `none of the demo's own days (${demo.dates.join(', ')}) has a bookable ` +
+        'trip. Each run cancels one, so after six the stack needs ' +
+        '`docker compose down -v && docker compose up -d && docker compose ' +
+        'run --rm seeder`. If this is the first run, the network itself is ' +
+        'missing: run the seeder',
       search,
     );
   }
   observed(
     `${trips.length} trip(s) on ${searchDate} — search needs no profile, ` +
-      "and this day is the demo's own",
+      'and this day is the demo’s alone',
   );
 
   announce('A hold is refused because the profile is incomplete');
