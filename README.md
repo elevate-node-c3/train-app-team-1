@@ -56,15 +56,20 @@ run the seeder:
 docker compose run --rm seeder
 ```
 
-It seeds every service's database -- the BR-01 operator and conductor, catalog's
-network, and its trips -- and is safe to run again: nothing is duplicated.
+It seeds every service's database -- the BR-01 operator and conductor, the
+traveller Ahmed Hussein with his saved passengers, catalog's network and its
+trips, and the three story trips (a weekend service down to its last eight
+seats, one already delayed by 45 minutes, one the operator has called off). It
+is safe to run again: nothing is duplicated.
 
-**Re-running it does not restore spent data.** The seeds skip rows that already
-exist, so a trip an operator cancelled stays cancelled and a delayed trip keeps
-its delay. Deleting and re-inserting them would be worse, not better: a trip
-reaches inventory as an event keyed on its id, and inventory will not rebuild
-one it already has, so catalog would offer a trip whose seats are still closed
-and every hold on it would fail.
+**It never deletes anything, including on a re-run.** The seeds skip rows that
+already exist, so a trip an operator cancelled stays cancelled and a delayed
+trip keeps its delay. Clearing and re-inserting would be worse than stale in
+two ways. A trip reaches inventory as an event keyed on its id, and inventory
+will not rebuild one it already has, so catalog would offer a trip whose seats
+are still closed and every hold on it would fail. Worse, somebody may be
+holding a ticket on that trip: deleting the trip and its seat occupations
+leaves the ticket pointing at nothing and frees a seat that is already sold.
 
 For genuinely fresh data, drop the volumes:
 
@@ -77,6 +82,15 @@ sequence that leaves every service's copy consistent, because inventory starts
 empty too. Nothing needs it for a normal run: the demo seeds
 [its own trips](apps/catalog/src/database/seeds/demo-trips.ts) and the e2e
 specs reset what they consume.
+
+Ahmed starts with no tickets, because a ticket cannot be invented without
+inventing a charge and a seat to go with it. One run of the demo as him gives
+him the rest of the story -- a saved card, three tickets, a cancelled ticket
+with its refund settled, and unread notifications:
+
+```bash
+npm run demo -- --as-ahmed
+```
 
 Infrastructure defaults are also provided in `docker-compose.yml`. Private
 MT-02 service credentials and passenger-token keys have no development fallback;
@@ -256,6 +270,24 @@ npm run format
 npm run test:e2e  # needs Docker, and RESETS the local database volumes
 ```
 
+```bash
+# the integration tier: real Postgres and Redis, no services
+docker compose stop gateway identity catalog inventory booking payment notification
+docker compose up -d postgres redis
+npm run test:int
+docker compose up -d   # put the services back
+```
+
+**The application services must be stopped for `test:int`, and that is not
+optional.** The tier owns the databases between tests: it empties each
+service's tables, which needs an exclusive lock on all of them at once. A
+running service always has a transaction open — its outbox relay and its
+workers poll continuously — so the tier queues behind it, and a queued
+exclusive lock then blocks the service's own next query. The two wait on each
+other, and the only symptom is a test that never finishes. The tier now gives
+up after five seconds and prints the commands above, but it still cannot run
+until the services are down.
+
 The e2e suite proves the per-service database credentials really are isolated,
 then drives the event backbone end to end: demo 1 (notification stopped, sign-up
 still answers, email arrives on restart), demo 2 (a republished envelope yields
@@ -325,10 +357,16 @@ npm run demo
 ```
 
 It signs up in Arabic, reads the code out of Mailpit, is refused a hold until
-the profile is complete, holds three seats, pays, checks each ticket's signed
-QR, share link and PDF, cancels one and follows its refund, has an operator
-delay and then cancel the trip, kills payment mid-saga and reconciles, and
-ends by finding the booking in Jaeger. It runs twice in a row without a reset.
+the profile is complete, searches again with a departure window and a fare
+ceiling, holds three seats, saves a card, is told a 3-D Secure card needs
+authentication, pays with the saved one, checks each ticket's signed QR, share
+link and PDF, cancels one and follows its refund, has an operator delay and
+then cancel the trip, kills payment mid-saga and reconciles, and ends by
+finding the booking in Jaeger. It runs twice in a row without a reset.
+
+**[docs/go-live.md](docs/go-live.md) maps each of the fourteen acceptance
+criteria to the test, check or measurement that proves it**, and says plainly
+what is not covered.
 
 The other checks a reviewer can run, each of which fails loudly rather than
 reporting a number nobody verified:

@@ -41,17 +41,27 @@ describe('the root README is runnable (TA-117 AC-1)', () => {
     merge: true,
   });
 
-  it('names only npm scripts that exist', () => {
-    const named = [
-      ...new Set(
-        [...readme.matchAll(/npm run ([a-z0-9:-]+)/g)].map((match) => match[1]),
-      ),
-    ];
+  /**
+   * Both pages a reviewer is told to follow. `docs/go-live.md` lists the
+   * commands that prove each acceptance criterion, so a renamed script rots it
+   * exactly the way it rots the README.
+   */
+  it.each(['README.md', 'docs/go-live.md'])(
+    '%s names only npm scripts that exist',
+    (page) => {
+      const named = [
+        ...new Set(
+          [...readFileSync(page, 'utf8').matchAll(/npm run ([a-z0-9:-]+)/g)].map(
+            (match) => match[1],
+          ),
+        ),
+      ];
 
-    expect(named.length).toBeGreaterThan(0);
-    const missing = named.filter((script) => !pkg.scripts[script]);
-    expect(missing, 'the README names scripts that do not exist').toEqual([]);
-  });
+      expect(named.length).toBeGreaterThan(0);
+      const missing = named.filter((script) => !pkg.scripts[script]);
+      expect(missing, `${page} names scripts that do not exist`).toEqual([]);
+    },
+  );
 
   it('names only Compose services that exist', () => {
     const named = [
