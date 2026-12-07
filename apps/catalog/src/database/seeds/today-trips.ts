@@ -6,6 +6,7 @@ import {
 import { DataSource } from 'typeorm';
 
 import { seedDatabaseUrlFromEnv } from '../../config/database-settings.js';
+import type { TrainCoachCompositionSnapshotItem } from '../../modules/trips/entities/dated-trip.entity.js';
 import { buildTripPublished } from '../../modules/trips/trip-events.factory.js';
 import {
   SEARCH_FIXTURE,
@@ -21,11 +22,16 @@ import {
 const CATALOG_DATABASE_URL = seedDatabaseUrlFromEnv();
 
 /** Keep IDs separate from the shared fixture and load specs. */
-function e2eUuid(group: number, item: number): string {
+export function e2eUuid(group: number, item: number): string {
   return `0000${String(group).padStart(4, '0')}-0000-4000-8000-${String(
     item,
   ).padStart(12, '0')}`;
 }
+
+/** The composition a dated trip here carries unless the caller passes one. */
+export const MAIN_LINE_COMPOSITION = SEARCH_FIXTURE.datedTrips.find(
+  (trip) => trip.id === IDS.trips.mainLine,
+)!.compositionSnapshot;
 
 export interface E2eSearchFixture {
   /** A date three days out, comfortably inside the booking window. */
@@ -94,7 +100,7 @@ export async function clearRecentSearches(): Promise<void> {
   }
 }
 
-async function insert(
+export async function insert(
   source: DataSource,
   table: string,
   columns: string[],
@@ -140,11 +146,10 @@ async function publishTrip(
     trainTypeId: string;
     serviceDate: string;
     stops: TripPublishedStopV1[];
+    composition?: TrainCoachCompositionSnapshotItem[];
   },
 ): Promise<void> {
-  const snapshot = SEARCH_FIXTURE.datedTrips.find(
-    (trip) => trip.id === IDS.trips.mainLine,
-  )!.compositionSnapshot;
+  const snapshot = input.composition ?? MAIN_LINE_COMPOSITION;
   const trainType = SEARCH_FIXTURE.trainTypes.find(
     (type) => type.id === input.trainTypeId,
   )!;
@@ -349,26 +354,38 @@ async function insertNetwork(source: DataSource): Promise<void> {
   );
 }
 
+/** What the story seed varies about one of these trips; defaults are the plain one. */
+export interface DatedTripShape {
+  /** `cancelled` seeds the trip an operator already called off. */
+  status?: 'published' | 'cancelled';
+  /** Minutes an operator has already added to every stop. */
+  delayMinutes?: number;
+  /** Decides the seat count, so a small composition is a trip near sold out. */
+  composition?: TrainCoachCompositionSnapshotItem[];
+}
+
 /**
  * One Alexandria -> Ramsis service on one date, with explicit Cairo offsets so
  * the host timezone cannot change the seeded instants.
  *
  * `dayNumber` namespaces the row ids, so callers can lay down more than one
  * without colliding: 1 is the date every search assertion uses, and
- * `demo-trips.ts` takes a block of its own well clear of it.
+ * `demo-trips.ts` and `story-trips.ts` take blocks of their own well clear of
+ * it.
  */
 export async function insertDatedTrips(
   source: DataSource,
   serviceDate: string,
   dayNumber = 1,
+  shape: DatedTripShape = {},
 ): Promise<void> {
   const tripId = e2eUuid(80, dayNumber);
   const offset = cairoOffsetOn(serviceDate);
   const at = (time: string) => new Date(`${serviceDate}T${time}:00${offset}`);
 
-  const snapshot = SEARCH_FIXTURE.datedTrips.find(
-    (trip) => trip.id === IDS.trips.mainLine,
-  )!.compositionSnapshot;
+  const snapshot = shape.composition ?? MAIN_LINE_COMPOSITION;
+  const delay = shape.delayMinutes ?? 0;
+  const cancelled = shape.status === 'cancelled';
 
   await insert(
     source,
@@ -381,6 +398,10 @@ export async function insertDatedTrips(
       'timetable_version',
       'composition_snapshot',
       'status',
+      'delay_sequence',
+      'cancellation_id',
+      'cancelled_at',
+      'cancellation_reason',
     ],
     [
       [
@@ -390,7 +411,11 @@ export async function insertDatedTrips(
         serviceDate,
         1,
         JSON.stringify(snapshot),
-        'published',
+        cancelled ? 'cancelled' : 'published',
+        delay > 0 ? 1 : 0,
+        cancelled ? e2eUuid(96, dayNumber) : null,
+        cancelled ? new Date() : null,
+        cancelled ? 'Engineering works on the main line' : null,
       ],
     ],
   );
@@ -408,7 +433,16 @@ export async function insertDatedTrips(
   await insert(
     source,
     'trip_stop',
-    ['id', 'trip_id', 'station_id', 'position', 'arrival_at', 'departure_at'],
+    [
+      'id',
+      'trip_id',
+      'station_id',
+      'position',
+      'arrival_at',
+      'departure_at',
+      'arrival_delay_minutes',
+      'departure_delay_minutes',
+    ],
     schedule.map(([stationId, arrival, departure], index) => [
       e2eUuid(81, (dayNumber - 1) * 10 + index + 1),
       tripId,
@@ -416,8 +450,14 @@ export async function insertDatedTrips(
       index + 1,
       arrival === null ? null : at(arrival),
       departure === null ? null : at(departure),
+      arrival === null ? 0 : delay,
+      departure === null ? 0 : delay,
     ]),
   );
+
+  // A trip catalog already calls cancelled is unbookable, so inventory has no
+  // seats to build for it; seeding the fan-out instead is the demo's job.
+  if (cancelled) return;
 
   await publishTrip(source, {
     eventId: e2eUuid(95, dayNumber),
@@ -426,6 +466,7 @@ export async function insertDatedTrips(
     trainNumber: SEARCH_FIXTURE_TRAIN_NUMBERS.mainLine,
     trainTypeId: IDS.trainTypes.express,
     serviceDate,
+    composition: snapshot,
     stops: schedule.map(([stationId, arrival, departure], index) => ({
       stationId,
       position: index + 1,
