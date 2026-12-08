@@ -1027,15 +1027,25 @@ async function main(): Promise<void> {
 
   announce('The confirmation e-mail is in Mailpit');
   /**
-   * Matched on the booking reference in the subject, not on a message count.
-   * Counting assumed the verification code was the first of two, which is only
-   * true of a traveller who just signed up — `--as-ahmed` never gets a code,
-   * so the count never reached two. It was also the weaker check either way:
-   * two stale messages to a fixed address satisfy it with no confirmation
-   * among them, and the code's own arrival is asserted at step 2.
+   * Matched on the short booking code, which is what the subject carries
+   * ("Your tickets for booking K7MQ2X") — not the booking reference, which is
+   * a UUID the e-mail never mentions, and not a message count. Counting
+   * assumed the verification code was the first of two, which is only true of
+   * a traveller who just signed up: `--as-ahmed` is seeded verified and never
+   * gets a code. The code is unique per booking, so a stale message from an
+   * earlier run cannot satisfy this.
    */
+  const bookingCode: string = tickets[0]?.bookingCode ?? '';
+  if (!bookingCode) {
+    throw new DemoFailure(
+      'the ticket card carries no bookingCode, so there is nothing to ' +
+        'identify the confirmation e-mail by',
+      mine,
+    );
+  }
+
   await until(
-    `a confirmation e-mail naming booking ${reference}`,
+    `a confirmation e-mail naming booking ${bookingCode}`,
     async () => {
       const inbox = await fetch(`${MAILPIT}/api/v1/messages?limit=200`)
         .then((response) => response.json() as Promise<any>)
@@ -1043,13 +1053,13 @@ async function main(): Promise<void> {
       const found = (inbox?.messages ?? []).filter(
         (message: any) =>
           message.To?.some((to: any) => to.Address === email) &&
-          (message.Subject ?? '').includes(reference),
+          (message.Subject ?? '').includes(bookingCode),
       );
       return found.length > 0 ? found : null;
     },
     60_000,
   );
-  observed(`the confirmation for ${reference} is in Mailpit`);
+  observed(`the confirmation for booking ${bookingCode} is in Mailpit`);
 
   announce('The inbox records the booking and the unread count rises');
   const unread = await until(
