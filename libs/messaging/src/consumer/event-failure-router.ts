@@ -90,6 +90,29 @@ export class EventFailureRouter {
         attempt <= delays.length ||
         (subscription.retryIndefinitely && delays.length > 0)
       ) {
+        /**
+         * Say so. A handler that throws used to leave no trace anywhere: the
+         * consumer hands the error straight here, and this path only
+         * republished and acked. A `retryIndefinitely` subscription then loops
+         * on the last delay forever, silently — one of them cycled 24 times on
+         * a missing service credential, and the only evidence was the
+         * `x-death` header on the parked message.
+         *
+         * Every attempt warns, so the loop is visible in the logs; crossing
+         * the ladder errors once, because past that point nothing new will be
+         * tried and the retry is no longer a retry so much as a wait.
+         */
+        const detail =
+          `${envelope.type} ${envelope.id} on ${subscription.queueName} ` +
+          `failed at attempt ${attempt}: ${redactPii(reason)}`;
+        if (attempt === delays.length + 1) {
+          this.logger.error(
+            `Past its retry ladder and retrying indefinitely — ${detail}`,
+          );
+        } else {
+          this.logger.warn(`Retrying — ${detail}`);
+        }
+
         // Release the claim before republishing so a retry is not skipped as a duplicate.
         await this.processedEvents.markFailed(envelope.id, reason);
         await this.republisher.republish(
@@ -140,6 +163,11 @@ export class EventFailureRouter {
     const correlationId =
       headerValue(headers, CORRELATION_ID_HEADER) ?? 'unknown';
 
+    this.logger.error(
+      `Dead-lettering an unreadable message on ${subscription.queueName} ` +
+        `(${reason}, correlation ${correlationId}): ${redactPii(messageOf(error))}`,
+    );
+
     try {
       const recorded = await this.deadLetters?.record({
         dlqId: existingDlqId,
@@ -185,6 +213,12 @@ export class EventFailureRouter {
     reason: string,
     deathReason: string,
   ): Promise<Disposition> {
+    // The DLQ row is the record; this is so a tail of the logs shows it too.
+    this.logger.error(
+      `Dead-lettering ${envelope.type} ${envelope.id} from ` +
+        `${subscription.queueName} after ${attempt} attempt(s) ` +
+        `(${deathReason}): ${redactPii(reason)}`,
+    );
     await this.processedEvents.markFailed(envelope.id, reason);
     const existingDlqId = headerValue(message.properties.headers, DLQ_ID_HEADER);
     const recorded = await this.deadLetters?.record({
