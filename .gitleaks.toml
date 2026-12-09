@@ -1,0 +1,48 @@
+# Secret scan for the whole history (TA-117).
+#   docker compose run --rm gitleaks detect --source /repo --log-opts=--all
+# or: npm run scan:secrets
+#
+# The allowlist matches the *shape of the fake*, never a path. A secret in a
+# spec file is still a finding; what is allowed is the handful of obviously
+# invented literals the tests are built on. A real key — `sk_live_...`, or a
+# test key with Stripe's random tail — matches none of these and fails the scan.
+
+title = "train-app"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Invented values the test suite is written against"
+
+regexes = [
+  # sk_test_validForStripeServiceTests123, sk_test_placeholderSecretKey...
+  '''sk_test_(valid|placeholder)[A-Za-z0-9]*''',
+  # pk_test_placeholderPublishableKey12345
+  '''pk_test_placeholder[A-Za-z0-9]*''',
+  # whsec_placeholder in .env.example
+  '''whsec_placeholder[A-Za-z0-9]*''',
+  # pi_123_secret_abc, seti_123_secret_xyz — fake Stripe client secrets
+  '''(pi|seti)_123_secret_[A-Za-z0-9]+''',
+  # token=abc123def456, an example URL in a retired README
+  '''abc123def456''',
+
+  # The two fixtures below are the awkward ones, so they are exact literals
+  # rather than patterns: nothing else can slip through them.
+  #
+  # `redactPii` and `scan:logs` exist to catch a *live* Stripe key and a real
+  # JWT, so the tests that prove they work have to contain both shapes. Making
+  # the fixtures tamer would make the tests prove less — that a test key is
+  # redacted, which is not the case anyone cares about. The literal is 24
+  # characters after the prefix where a real Stripe key is over a hundred, so
+  # it could not be a working key even if it leaked.
+  #
+  # libs/common/src/logging/pii-redactor.spec.ts, test/unit/scan-logs-for-pii.spec.ts
+  '''sk_live_51HxQ2mKpLmNvB8cXyZ7w''',
+  '''eyJhbGciOiJSUzI1NiIs\.eyJzdWIiOiJhYmMxMjMi\.c2lnbmF0dXJlLWhlcmU''',
+]
+
+paths = [
+  # The scan's own output, when someone writes it into the tree.
+  '''\.gitleaks-report\.json''',
+]

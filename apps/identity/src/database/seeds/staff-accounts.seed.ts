@@ -6,7 +6,8 @@ import { seedEnvironment } from '../../config/seed-settings.js';
 import dataSource from '../data-source.js';
 import { STAFF_SEED_ACCOUNTS } from './staff-accounts.js';
 
-type SeedAccount = (typeof STAFF_SEED_ACCOUNTS)[number];
+/** Widened past the staff list so every seeded account shares this guard. */
+type SeedAccount = { passwordEnv: string; developmentPassword: string };
 
 const TABLE_WAIT_TIMEOUT_MS = 60_000;
 const TABLE_POLL_INTERVAL_MS = 250;

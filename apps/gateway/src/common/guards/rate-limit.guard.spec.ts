@@ -179,6 +179,34 @@ describe('RateLimitGuard (F6d)', () => {
     ).resolves.toBe(true);
   });
 
+  it('widens the budget by RATE_LIMIT_MULTIPLIER for a load run', async () => {
+    vi.stubEnv('RATE_LIMIT_MULTIPLIER', '10');
+    const h = harness();
+
+    h.increment.mockResolvedValueOnce({ count: 100, degraded: false });
+    await expect(
+      h.guard.canActivate(contextFor({ ip: '1.2.3.4' }, h.setHeader)),
+    ).resolves.toBe(true);
+
+    h.increment.mockResolvedValueOnce({ count: 101, degraded: false });
+    const error = await rejectionOf(
+      h.guard.canActivate(contextFor({ ip: '1.2.3.4' }, h.setHeader)),
+    );
+    expect(error.getStatus()).toBe(429);
+  });
+
+  it('ignores a multiplier that would tighten the documented limit', async () => {
+    for (const value of ['0', '0.5', '-3', 'loose']) {
+      vi.stubEnv('RATE_LIMIT_MULTIPLIER', value);
+      const h = harness();
+
+      h.increment.mockResolvedValueOnce({ count: 10, degraded: false });
+      await expect(
+        h.guard.canActivate(contextFor({ ip: '1.2.3.4' }, h.setHeader)),
+      ).resolves.toBe(true);
+    }
+  });
+
   it('does not trust a body that is not an object', async () => {
     const h = harness();
 

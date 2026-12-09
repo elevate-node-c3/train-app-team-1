@@ -47,7 +47,13 @@ export {
 } from './booking-draft.errors.js';
 export const INVENTORY_GRPC_CLIENT = 'INVENTORY_GRPC_CLIENT';
 export const IDENTITY_GRPC_CLIENT = 'BOOKING_IDENTITY_GRPC_CLIENT';
-export const BOOKING_GRPC_TIMEOUT_MS = 2500;
+/**
+ * 8s, not 2.5s: this is the budget for the hold itself, and holds on one trip
+ * serialise, so under contention 2.5s expired on a hold that was still queued.
+ * Booking then retried a request inventory was still working on. It fits once
+ * inside checkout's 12s alongside the flow's own calls, not twice.
+ */
+export const BOOKING_GRPC_TIMEOUT_MS = 8000;
 
 type Unary<TRequest, TResponse> = (
   request: TRequest,

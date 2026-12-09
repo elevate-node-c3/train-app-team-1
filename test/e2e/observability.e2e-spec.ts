@@ -1,10 +1,21 @@
 import { execFileSync } from 'node:child_process';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { compose, waitForGateway } from './support/stack.js';
+import { seedSearchE2e } from '../../apps/catalog/src/database/seeds/today-trips.js';
+import {
+  FULL_STACK,
+  compose,
+  composeUpBuild,
+  seedStaff,
+  waitForGateway,
+  waitForSeats,
+  waitForServiceReady,
+} from './support/stack.js';
 import {
   bookUpToHold,
   call,
   createTraveller,
+  searchTrips,
+  seededDepartureDate,
   type Traveller,
 } from './support/journey.js';
 import {
@@ -27,11 +38,38 @@ import {
 let traveller: Traveller;
 let booking: { bookingReference: string; correlationId: string };
 
+/**
+ * A booking crosses every service, so the stack and its seed are brought up
+ * here rather than inherited: catalog needs the trips and inventory has to be
+ * running when `catalog.trip.published` is published, or the trips exist with
+ * no seats behind them.
+ */
 beforeAll(async () => {
+  composeUpBuild(FULL_STACK);
   await waitForGateway();
+  for (const service of [
+    'identity',
+    'catalog',
+    'inventory',
+    'notification',
+  ] as const) {
+    await waitForServiceReady(service);
+  }
+
+  seedStaff();
+  await seedSearchE2e();
+
   traveller = await createTraveller();
+  await waitForSeats(async () => {
+    const found = await searchTrips(
+      traveller.accessToken,
+      seededDepartureDate(),
+    );
+    return found.body?.data?.trips;
+  });
+
   booking = await bookUpToHold(traveller);
-}, 600_000);
+}, 1_800_000);
 
 describe('AC-1: one booking, one story in Jaeger', () => {
   it('returns the whole booking when its reference is searched', async () => {
@@ -60,18 +98,18 @@ describe('AC-1: one booking, one story in Jaeger', () => {
     expect(trace.services).toContain('inventory');
 
     const operations = trace.spans.map((span) => span.operationName);
-    expect(operations.some((name) => name.includes('SubmitBooking'))).toBe(true);
+    expect(operations.some((name) => name.includes('SubmitBooking'))).toBe(
+      true,
+    );
     expect(operations.some((name) => name.includes('CreateHold'))).toBe(true);
     expect(operations.some((name) => name.startsWith('pg.query'))).toBe(true);
   });
 
   it('keeps the booking on one trace rather than one per service', async () => {
-    const traces = await waitForTrace(
-      'the booking trace',
-      () =>
-        tracesByTag('gateway', {
-          'booking.reference': booking.bookingReference,
-        }),
+    const traces = await waitForTrace('the booking trace', () =>
+      tracesByTag('gateway', {
+        'booking.reference': booking.bookingReference,
+      }),
     );
     const trace = traces.sort((a, b) => b.spans.length - a.spans.length)[0];
 
@@ -122,7 +160,7 @@ describe('AC-2: an event published through the outbox keeps its trace', () => {
         '-t',
         '-A',
         '-c',
-        "select traceparent from outbox_event where traceparent is not null order by occurred_at desc limit 1",
+        'select traceparent from outbox_event where traceparent is not null order by occurred_at desc limit 1',
       ],
       { encoding: 'utf8', timeout: 60_000 },
     ).trim();
@@ -183,7 +221,10 @@ describe('AC-4: no personal data in telemetry', () => {
    */
   function scrub(text: string): string {
     return text
-      .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
+      .replace(
+        /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi,
+        '<uuid>',
+      )
       .replace(/"trace(?:p|I)[^"]*":"[^"]*"/gi, '<trace>')
       .replace(/\b[0-9a-f]{32}\b/gi, '<traceid>')
       .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z?/g, '<time>');
@@ -198,16 +239,13 @@ describe('AC-4: no personal data in telemetry', () => {
     ['a JWT', /eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/],
   ];
 
-  it.each(APP_SERVICES)(
-    'keeps this traveller out of %s logs',
-    (service) => {
-      const logs = serviceLogs(service, '20m');
-      // The exact values this run used: the strongest form of the rule.
-      for (const [what, value] of Object.entries(traveller.secrets)) {
-        expect(logs.includes(value), `${service} logs ${what}`).toBe(false);
-      }
-    },
-  );
+  it.each(APP_SERVICES)('keeps this traveller out of %s logs', (service) => {
+    const logs = serviceLogs(service, '20m');
+    // The exact values this run used: the strongest form of the rule.
+    for (const [what, value] of Object.entries(traveller.secrets)) {
+      expect(logs.includes(value), `${service} logs ${what}`).toBe(false);
+    }
+  });
 
   it.each(APP_SERVICES)('keeps %s logs free of PII shapes', (service) => {
     const lines = serviceLogs(service, '20m').split('\n').filter(Boolean);
@@ -226,12 +264,10 @@ describe('AC-4: no personal data in telemetry', () => {
   });
 
   it('keeps span attributes and baggage free of personal data', async () => {
-    const traces = await waitForTrace(
-      'the booking trace',
-      () =>
-        tracesByTag('gateway', {
-          'booking.reference': booking.bookingReference,
-        }),
+    const traces = await waitForTrace('the booking trace', () =>
+      tracesByTag('gateway', {
+        'booking.reference': booking.bookingReference,
+      }),
     );
 
     const offences: string[] = [];

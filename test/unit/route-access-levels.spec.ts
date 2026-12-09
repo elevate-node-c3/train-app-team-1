@@ -1,7 +1,12 @@
 import { RequestMethod } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import type { AccessLevel, StaffRole } from '@app/contracts';
-import { ACCESS_LEVEL_KEY, STAFF_ROLE_KEY } from '@app/common';
+import {
+  ACCESS_LEVEL_KEY,
+  RATE_LIMIT_KEY,
+  STAFF_ROLE_KEY,
+  type RateLimitOptions,
+} from '@app/common';
 import { GatewayModule } from '../../apps/gateway/src/gateway.module.js';
 
 /**
@@ -43,7 +48,20 @@ interface Route {
   path: string;
   level?: AccessLevel;
   roles: StaffRole[];
+  rateLimit?: RateLimitOptions;
 }
+
+/**
+ * The routes §10.E names as rate-limited. A hold takes seats out of the
+ * market, so it belongs here with the account endpoints and search; it was
+ * the one route in the list with no budget at all.
+ */
+const MUST_BE_RATE_LIMITED = [
+  'POST /auth/sign-in',
+  'POST /auth/resend-verification',
+  'GET /trips/search',
+  'POST /bookings',
+] as const;
 
 function moduleEntry(value: unknown): {
   type?: Function;
@@ -152,12 +170,49 @@ function routes(): Route[] {
         roles:
           (Reflect.getMetadata(STAFF_ROLE_KEY, handler) as
             StaffRole[] | undefined) ?? classRoles,
+        rateLimit:
+          (Reflect.getMetadata(RATE_LIMIT_KEY, handler) as
+            RateLimitOptions | undefined) ??
+          (Reflect.getMetadata(RATE_LIMIT_KEY, controller) as
+            RateLimitOptions | undefined),
       });
     }
   }
 
   return found;
 }
+
+describe('Gateway rate limits (§2.3, §10.E)', () => {
+  it('gives every route §10.E names a budget, holds included', () => {
+    const found = routes();
+    const missing = MUST_BE_RATE_LIMITED.filter((wanted) => {
+      const [method, path] = wanted.split(' ');
+      const route = found.find(
+        (candidate) => candidate.method === method && candidate.path === path,
+      );
+      // A route that vanished is as much a failure as one with no budget.
+      return !route?.rateLimit;
+    });
+
+    expect(missing).toEqual([]);
+  });
+
+  it('gives each budget its own bucket, so one route cannot spend another', () => {
+    const buckets = routes()
+      .map((route) => route.rateLimit?.bucket)
+      .filter((bucket): bucket is string => Boolean(bucket));
+
+    expect(buckets.length).toBe(new Set(buckets).size);
+  });
+
+  it('keeps every budget a positive count over a positive window', () => {
+    for (const route of routes()) {
+      if (!route.rateLimit) continue;
+      expect(route.rateLimit.limit).toBeGreaterThan(0);
+      expect(route.rateLimit.windowSeconds).toBeGreaterThan(0);
+    }
+  });
+});
 
 describe('Gateway route access metadata (BR-01, R4)', () => {
   it('routes holds only through a bookable booking entry, never a public hold endpoint', () => {

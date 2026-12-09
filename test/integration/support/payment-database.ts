@@ -12,6 +12,7 @@ import { StripeEventEntity } from '../../../apps/payment/src/modules/charges/ent
 import { PaymentCustomerEntity } from '../../../apps/payment/src/modules/cards/entities/payment-customer.entity.js';
 import { SavedCardEntity } from '../../../apps/payment/src/modules/cards/entities/saved-card.entity.js';
 import { assertReachable } from './catalog-database.js';
+import { truncateBounded } from './truncate.js';
 
 /**
  * Use the override's host port and payment role, not the superuser, so
@@ -112,5 +113,9 @@ export async function closePaymentDataSource(): Promise<void> {
 
 /** Truncate in one statement. Caller-supplied UUIDs need no RESTART IDENTITY. */
 export async function truncatePayment(source: DataSource): Promise<void> {
-  await source.query(`TRUNCATE TABLE ${PAYMENT_TABLES.join(', ')} CASCADE`);
+  await truncateBounded(
+    source,
+    'payment',
+    `TRUNCATE TABLE ${PAYMENT_TABLES.join(', ')} CASCADE`,
+  );
 }

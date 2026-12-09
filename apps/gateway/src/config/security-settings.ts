@@ -13,6 +13,22 @@ export interface JwtVerificationSettings {
   clockSkewSeconds: number;
 }
 
+/**
+ * Widens every rate-limit budget by this factor. It exists for the TA-117 load
+ * runs: k6 drives search and seat holds from one host, and the buckets that
+ * carry no email key on the caller's IP alone, so the whole run would otherwise
+ * share one budget of sixty searches a minute. The default of 1 keeps the
+ * documented limits exactly as they are, and a value below 1 is ignored rather
+ * than allowed to tighten a limit by accident.
+ */
+export function rateLimitMultiplierFromEnv(
+  env: NodeJS.ProcessEnv = process.env,
+): number {
+  const configured = Number(env.RATE_LIMIT_MULTIPLIER);
+  if (!Number.isFinite(configured) || configured < 1) return 1;
+  return configured;
+}
+
 /** No key returns null for degraded mode; a configured missing file is fatal. */
 export function jwtVerificationSettingsFromEnv(
   env: NodeJS.ProcessEnv = process.env,

@@ -1,4 +1,7 @@
-// Seeds can run again without adding duplicate rows.
+// Seeds every service, skipping rows that already exist, so running it again
+// is safe while someone holds a ticket. It never clears: the trips and seats a
+// ticket points at are not a seed script's to delete, and `npm run reset`
+// drops the volumes when genuinely fresh data is wanted.
 // Separate processes let each seed use its own DATABASE_URL.
 
 import { spawn } from 'node:child_process';
@@ -23,6 +26,11 @@ const SEEDS = [
     script: 'dist/apps/identity/src/database/seeds/staff-accounts.seed.js',
   },
   {
+    name: 'identity: demo traveller and saved passengers',
+    database: 'identity',
+    script: 'dist/apps/identity/src/database/seeds/demo-traveller.seed.js',
+  },
+  {
     name: 'catalog: network, timetable and generated trips',
     database: 'catalog',
     script: 'dist/apps/catalog/src/database/seeds/catalog.seed.js',
@@ -31,6 +39,11 @@ const SEEDS = [
     name: "catalog: trips on today's dates",
     database: 'catalog',
     script: 'dist/apps/catalog/src/database/seeds/today-trips.seed.js',
+  },
+  {
+    name: 'catalog: the story trips — nearly sold out, delayed, cancelled',
+    database: 'catalog',
+    script: 'dist/apps/catalog/src/database/seeds/story-trips.seed.js',
   },
 ];
 
@@ -97,6 +110,7 @@ function run({ name, database, script }) {
   });
 }
 
+
 async function main() {
   const waitedFor = new Set();
 
@@ -108,7 +122,7 @@ async function main() {
     await run(seed);
   }
 
-  console.log('\nseed-all: done. Running it again changes nothing.');
+  console.log('\nseed-all: done. Nothing already seeded was touched.');
 }
 
 main().catch((error) => {

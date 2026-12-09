@@ -59,6 +59,7 @@ import { TokenVerifierService } from '../../apps/gateway/src/common/security/tok
 import { RevocationStore } from '../../apps/gateway/src/common/security/stores/revocation.store.js';
 
 import { ephemeralRabbitVhost } from './support/rabbit-vhost.js';
+import { truncateBounded } from './support/truncate.js';
 
 const NOTIFICATION_DATABASE_URL =
   process.env.NOTIFICATION_TEST_DATABASE_URL ??
@@ -91,7 +92,9 @@ beforeAll(async () => {
 }, 120_000);
 
 beforeEach(async () => {
-  await notifDs.query(
+  await truncateBounded(
+    notifDs,
+    'notification',
     `TRUNCATE TABLE dead_letter_message, cancelled_trip, processed_event, trip_reminder, notification_inbox CASCADE`,
   );
 });

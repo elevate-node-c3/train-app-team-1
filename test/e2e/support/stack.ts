@@ -12,6 +12,8 @@ const COMPOSE_TIMEOUT_MS = 60_000;
 const BUILD_TIMEOUT_MS = 20 * 60_000;
 
 export const GATEWAY_URL = `http://localhost:${process.env.GATEWAY_PORT ?? '3000'}`;
+/** The second gateway instance, started only by the `scale` profile. */
+export const GATEWAY_2_URL = `http://localhost:${process.env.GATEWAY_2_PORT ?? '3001'}`;
 export const MAILPIT_URL = `http://127.0.0.1:${process.env.MAILPIT_UI_PORT ?? '8025'}`;
 export const RABBITMQ_MANAGEMENT_URL = `http://127.0.0.1:${process.env.RABBITMQ_MANAGEMENT_PORT ?? '15672'}`;
 export const EMAIL_QUEUE = 'notification.verification-code-issued';
@@ -50,6 +52,30 @@ const OUTBOX_STACK = [
   'notification',
 ] as const;
 
+/**
+ * Every service, for the specs that need the whole platform: the kill drill
+ * stops six of them in turn, and a booking crosses all seven.
+ *
+ * A spec that needs a stack brings it up itself. The alternative — inheriting
+ * whatever the previous file left running — is an ordering contract nothing
+ * enforces, and it breaks the moment a file is added or renamed, because
+ * Vitest runs them in file order.
+ */
+export const FULL_STACK = [
+  'postgres',
+  'redis',
+  'rabbitmq',
+  'mailpit',
+  'jaeger',
+  'gateway',
+  'identity',
+  'catalog',
+  'inventory',
+  'booking',
+  'payment',
+  'notification',
+] as const;
+
 function docker(args: string[], timeoutMs: number): string {
   try {
     return execFileSync('docker', args, {
@@ -73,6 +99,7 @@ export type ComposeService =
   | 'rabbitmq'
   | 'mailpit'
   | 'gateway'
+  | 'gateway-2'
   | 'identity'
   | 'notification'
   | 'catalog'
@@ -126,6 +153,18 @@ export function stopStack(): void {
 }
 
 /**
+ * A clean platform: volumes dropped, then every service up.
+ *
+ * For specs that change seeded data rather than only reading it — cancelling a
+ * trip or voiding a ticket cannot be undone by re-running an idempotent seed,
+ * so a second run would find the fixture already spent.
+ */
+export function resetFullStack(): void {
+  stopStack();
+  composeUpBuild(FULL_STACK);
+}
+
+/**
  * Runs identity's staff seed after migration. The seeder image also holds
  * catalog's seed, so narrow it to identity to keep the auth stack independent.
  */
@@ -175,11 +214,41 @@ export async function waitFor(
 }
 
 export async function waitForGateway(timeoutMs = 180_000): Promise<void> {
+  await waitForGatewayAt(GATEWAY_URL, timeoutMs);
+}
+
+/**
+ * Waits until a seeded trip has seats, which is not the same as the trip
+ * existing. Catalog writes the trip and an outbox row; inventory builds the
+ * seats when it consumes `catalog.trip.published`. Booking straight after
+ * seeding races that fan-out and fails with RESOURCE_NOT_FOUND, because the
+ * trip is real and its seats are not there yet.
+ */
+export async function waitForSeats(
+  search: () => Promise<{ availableSeats?: number }[] | undefined>,
+  timeoutMs = 120_000,
+): Promise<void> {
   await waitFor(
-    'the gateway to answer HTTP',
+    'a seeded trip to have seats in inventory',
+    async () => {
+      const trips = (await search()) ?? [];
+      return trips.some((trip) => (trip.availableSeats ?? 0) > 0);
+    },
+    timeoutMs,
+    1_000,
+  );
+}
+
+/** The second instance lives behind the `scale` profile; see GATEWAY_2_URL. */
+export async function waitForGatewayAt(
+  baseUrl: string,
+  timeoutMs = 180_000,
+): Promise<void> {
+  await waitFor(
+    `the gateway at ${baseUrl} to answer HTTP`,
     async () => {
       try {
-        const response = await fetch(`${GATEWAY_URL}/health/live`);
+        const response = await fetch(`${baseUrl}/health/live`);
         return response.ok;
       } catch {
         return false;
@@ -362,6 +431,29 @@ export async function queueStats(queue: string): Promise<QueueStats> {
     throw new Error(`RabbitMQ management API returned HTTP ${response.status}`);
   }
   return (await response.json()) as QueueStats;
+}
+
+export interface QueueBinding {
+  /** The exchange the binding is on. */
+  source: string;
+  /** The queue or exchange the message is routed to. */
+  destination: string;
+  destination_type: string;
+  routing_key: string;
+}
+
+/** Every binding the running broker actually holds, on the default vhost. */
+export async function liveBindings(): Promise<QueueBinding[]> {
+  const credentials = Buffer.from(
+    `${RABBITMQ_USER}:${RABBITMQ_PASSWORD}`,
+  ).toString('base64');
+  const response = await fetch(`${RABBITMQ_MANAGEMENT_URL}/api/bindings/%2F`, {
+    headers: { authorization: `Basic ${credentials}` },
+  });
+  if (!response.ok) {
+    throw new Error(`RabbitMQ management API returned HTTP ${response.status}`);
+  }
+  return (await response.json()) as QueueBinding[];
 }
 
 /** Management stats lag the broker by a few seconds, so both counters matter. */

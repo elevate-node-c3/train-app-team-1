@@ -33,6 +33,7 @@
     "demo:cache": "tsx scripts/demo-cache-story.ts",
     "ops:dlq": "tsx scripts/ops-dead-letters.ts",
     "keys:generate": "node scripts/generate-dev-keys.mjs",
+    "reset": "docker compose down -v && docker compose up -d --wait && docker compose run --rm seeder",
     "seed:all": "node scripts/seed-all.mjs",
     "seed:stations": "node dist/apps/catalog/src/database/seeds/stations.seed.js",
     "seed:staff": "node dist/apps/identity/src/database/seeds/staff-accounts.seed.js",
@@ -41,7 +42,19 @@
     "catalog:seed:today": "node dist/apps/catalog/src/database/seeds/today-trips.seed.js",
     "migration:show": "tsx node_modules/typeorm/cli.js migration:show -d",
     "migration:run": "tsx node_modules/typeorm/cli.js migration:run -d",
-    "migration:revert": "tsx node_modules/typeorm/cli.js migration:revert -d"
+    "migration:revert": "tsx node_modules/typeorm/cli.js migration:revert -d",
+    "seed:load": "node dist/apps/identity/src/database/seeds/load-travellers.seed.js",
+    "load:provision": "tsx load/provision.ts",
+    "load:contention": "docker compose run --rm k6 run --summary-export results/seat-contention.json seat-contention.js",
+    "load:search": "docker compose run --rm k6 run --summary-export results/search-load.json search-load.js",
+    "load:invariant": "tsx load/invariant-check.ts",
+    "load:cache": "tsx load/cache-report.ts",
+    "scan:secrets": "docker compose run --rm gitleaks detect --source /repo --log-opts=--all --no-banner --redact",
+    "scan:logs": "tsx scripts/scan-logs-for-pii.ts",
+    "check:catalogue:events": "tsx scripts/check-event-catalogue.ts",
+    "check:rules-are-tested": "tsx scripts/check-rules-are-tested.ts",
+    "demo": "tsx scripts/demo-journey.ts",
+    "check:clean-clone": "tsx scripts/check-clean-clone.ts"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",

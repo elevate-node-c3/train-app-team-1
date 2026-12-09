@@ -13,34 +13,64 @@ const validCommonEnv = {
   RABBITMQ_URL: 'amqp://train_app:train_app@rabbitmq:5672',
 };
 
+/** Long enough for the schema; the key's own rules are asserted below. */
+const IDENTITY_KEY = 'a'.repeat(32);
+
 function defaultOf(key: string): unknown {
   const described = notificationEnvSchema.describe() as any;
   return described.keys[key]?.flags?.default;
 }
 
 describe('Notification environment schema', () => {
-  it('validates the private identity recovery seam without a default credential', () => {
+  /**
+   * This used to assert the opposite — that a blank credential boots fine,
+   * "the private identity recovery seam without a default credential". The
+   * premise was that the lookup only backfilled a historical booking. It is
+   * the only way an address reaches notification at all, so a blank value
+   * silently broke every traveller e-mail instead.
+   */
+  it('refuses to boot without the identity credential, and takes no default', () => {
     const env = { ...validCommonEnv, SMTP_HOST: 'mailpit', SMTP_PORT: '1025' };
-    expect(() =>
-      validateEnvOrThrow(notificationEnvSchema, {
-        ...env,
-        NOTIFICATION_IDENTITY_SERVICE_KEY: '',
-      }),
-    ).not.toThrow();
+
+    for (const value of ['', undefined]) {
+      expect(() =>
+        validateEnvOrThrow(notificationEnvSchema, {
+          ...env,
+          ...(value === undefined
+            ? {}
+            : { NOTIFICATION_IDENTITY_SERVICE_KEY: value }),
+        }),
+      ).toThrow(/NOTIFICATION_IDENTITY_SERVICE_KEY/);
+    }
+
     expect(() =>
       validateEnvOrThrow(notificationEnvSchema, {
         ...env,
         NOTIFICATION_IDENTITY_SERVICE_KEY: 'short',
       }),
     ).toThrow(/NOTIFICATION_IDENTITY_SERVICE_KEY/);
+
+    expect(() =>
+      validateEnvOrThrow(notificationEnvSchema, {
+        ...env,
+        NOTIFICATION_IDENTITY_SERVICE_KEY: 'a'.repeat(32),
+      }),
+    ).not.toThrow();
+
     expect(defaultOf('IDENTITY_GRPC_URL')).toBe('identity:50051');
+    // No development fallback: a generated key, or nothing.
     expect(defaultOf('NOTIFICATION_IDENTITY_SERVICE_KEY')).toBeUndefined();
   });
 
   it('coerces SMTP settings and requires the host', () => {
     const validated = validateEnvOrThrow(
       notificationEnvSchema,
-      { ...validCommonEnv, SMTP_HOST: 'mailpit', SMTP_PORT: '1025' },
+      {
+        ...validCommonEnv,
+        SMTP_HOST: 'mailpit',
+        SMTP_PORT: '1025',
+        NOTIFICATION_IDENTITY_SERVICE_KEY: IDENTITY_KEY,
+      },
       'notification',
     );
     expect((validated as any).SMTP_PORT).toBe(1025);
@@ -69,6 +99,7 @@ describe('Notification environment schema', () => {
       ...validCommonEnv,
       SMTP_HOST: 'mailpit',
       SMTP_PORT: '1025',
+      NOTIFICATION_IDENTITY_SERVICE_KEY: IDENTITY_KEY,
       EVENT_RETRY_DELAYS_MS: '1000,3000,9000',
     };
 

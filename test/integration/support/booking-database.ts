@@ -5,6 +5,7 @@ import { BookingDraftEntity } from '../../../apps/booking/src/modules/draft/enti
 import { SagaSweepAuditEntity } from '../../../apps/booking/src/modules/flow/entities/saga-sweep-audit.entity.js';
 import { TicketEntity } from '../../../apps/booking/src/modules/flow/entities/ticket.entity.js';
 import { assertReachable } from './catalog-database.js';
+import { truncateBounded } from './truncate.js';
 
 /**
  * Use the override's host port and booking role, not the superuser, so
@@ -93,5 +94,9 @@ export async function closeBookingDataSource(): Promise<void> {
 
 /** Truncate in one statement. Caller-supplied UUIDs need no RESTART IDENTITY. */
 export async function truncateBooking(source: DataSource): Promise<void> {
-  await source.query(`TRUNCATE TABLE ${BOOKING_TABLES.join(', ')} CASCADE`);
+  await truncateBounded(
+    source,
+    'booking',
+    `TRUNCATE TABLE ${BOOKING_TABLES.join(', ')} CASCADE`,
+  );
 }

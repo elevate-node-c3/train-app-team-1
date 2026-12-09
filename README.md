@@ -14,23 +14,23 @@ command.
 
 ## The services
 
-| Service | Role |
-| --- | --- |
-| `gateway` | The single entry point from outside. The only service that publishes a host port. |
-| `identity` | Accounts, authentication, authorization. |
-| `catalog` | Trains, routes, schedules — what can be booked. |
-| `inventory` | Seat and capacity availability for a given departure. |
-| `booking` | Reservations and their lifecycle. |
-| `payment` | Charges, refunds, and payment state. |
-| `notification` | Outbound email and messaging. The only service wired to a mail server. |
+| Service        | Role                                                                              |
+| -------------- | --------------------------------------------------------------------------------- |
+| `gateway`      | The single entry point from outside. The only service that publishes a host port. |
+| `identity`     | Accounts, authentication, authorization.                                          |
+| `catalog`      | Trains, routes, schedules — what can be booked.                                   |
+| `inventory`    | Seat and capacity availability for a given departure.                             |
+| `booking`      | Reservations and their lifecycle.                                                 |
+| `payment`      | Charges, refunds, and payment state.                                              |
+| `notification` | Outbound email and messaging. The only service wired to a mail server.            |
 
 Three shared libraries back them, importable by path alias:
 
-| Alias | Holds |
-| --- | --- |
-| `@app/contracts` | Shapes crossing a service boundary: the HTTP `ApiResponse`, `ErrorCode`, health DTOs, the protobuf contracts, password policy, access-token claims and event envelopes/payloads. No logic, no DI, no I/O. |
-| `@app/messaging` | RabbitMQ plumbing: connection, topology, transactional outbox and relay, publishing, the idempotent consumer runtime, TTL retry queues and the DLQ. |
-| `@app/common` | Cross-cutting: `setupApp`, Joi env validation, correlation (CLS + `x-correlation-id`), pino + PII redaction, the response envelope and exception filter, i18n, health, TypeORM config, the unit of work, the migration runner, the shared Redis client, and the RS256 access-token signer/verifier. |
+| Alias            | Holds                                                                                                                                                                                                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@app/contracts` | Shapes crossing a service boundary: the HTTP `ApiResponse`, `ErrorCode`, health DTOs, the protobuf contracts, password policy, access-token claims and event envelopes/payloads. No logic, no DI, no I/O.                                                                                           |
+| `@app/messaging` | RabbitMQ plumbing: connection, topology, transactional outbox and relay, publishing, the idempotent consumer runtime, TTL retry queues and the DLQ.                                                                                                                                                 |
+| `@app/common`    | Cross-cutting: `setupApp`, Joi env validation, correlation (CLS + `x-correlation-id`), pino + PII redaction, the response envelope and exception filter, i18n, health, TypeORM config, the unit of work, the migration runner, the shared Redis client, and the RS256 access-token signer/verifier. |
 
 Contracts holds only shapes; the other two carry implementations, so a service
 can add a consumer without depending on another service.
@@ -56,8 +56,41 @@ run the seeder:
 docker compose run --rm seeder
 ```
 
-It seeds every service's database -- the BR-01 operator and conductor, catalog's
-network, and its trips -- and is safe to run again: nothing is duplicated.
+It seeds every service's database -- the BR-01 operator and conductor, the
+traveller Ahmed Hussein with his saved passengers, catalog's network and its
+trips, and the three story trips (a weekend service down to its last eight
+seats, one already delayed by 45 minutes, one the operator has called off). It
+is safe to run again: nothing is duplicated.
+
+**It never deletes anything, including on a re-run.** The seeds skip rows that
+already exist, so a trip an operator cancelled stays cancelled and a delayed
+trip keeps its delay. Clearing and re-inserting would be worse than stale in
+two ways. A trip reaches inventory as an event keyed on its id, and inventory
+will not rebuild one it already has, so catalog would offer a trip whose seats
+are still closed and every hold on it would fail. Worse, somebody may be
+holding a ticket on that trip: deleting the trip and its seat occupations
+leaves the ticket pointing at nothing and frees a seat that is already sold.
+
+For genuinely fresh data, drop the volumes:
+
+```bash
+npm run reset
+```
+
+That is `docker compose down -v`, `up -d --wait`, then the seeder — the only
+sequence that leaves every service's copy consistent, because inventory starts
+empty too. Nothing needs it for a normal run: the demo seeds
+[its own trips](apps/catalog/src/database/seeds/demo-trips.ts) and the e2e
+specs reset what they consume.
+
+Ahmed starts with no tickets, because a ticket cannot be invented without
+inventing a charge and a seat to go with it. One run of the demo as him gives
+him the rest of the story -- a saved card, three tickets, a cancelled ticket
+with its refund settled, and unread notifications:
+
+```bash
+npm run demo -- --as-ahmed
+```
 
 Infrastructure defaults are also provided in `docker-compose.yml`. Private
 MT-02 service credentials and passenger-token keys have no development fallback;
@@ -69,13 +102,13 @@ Compose starts four infrastructure containers, waits for each to report
 healthy, and starts the seven application services. It seeds nothing; the
 `seeder` service does that, and only when you ask for it.
 
-| | Host address | Notes |
-| --- | --- | --- |
-| Gateway | <http://localhost:3000> | `POST /api/v1/auth/*`, `GET /health`, `/health/live`, `/health/ready`, `GET /api/v1/ping-all`. The only app port. |
-| RabbitMQ management | <http://localhost:15672> | Sign in with `RABBITMQ_USER` / `RABBITMQ_PASSWORD` from `.env`. Bound to localhost only. |
-| Mailpit inbox | <http://localhost:8025> | Every mail the stack sends lands here instead of being delivered. Bound to localhost only. |
-| Postgres | *not published* | Reachable only from inside the Compose network. |
-| Redis | *not published* | Reachable only from inside the Compose network. |
+|                     | Host address             | Notes                                                                                                             |
+| ------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| Gateway             | <http://localhost:3000>  | `POST /api/v1/auth/*`, `GET /health`, `/health/live`, `/health/ready`, `GET /api/v1/ping-all`. The only app port. |
+| RabbitMQ management | <http://localhost:15672> | Sign in with `RABBITMQ_USER` / `RABBITMQ_PASSWORD` from `.env`. Bound to localhost only.                          |
+| Mailpit inbox       | <http://localhost:8025>  | Every mail the stack sends lands here instead of being delivered. Bound to localhost only.                        |
+| Postgres            | _not published_          | Reachable only from inside the Compose network.                                                                   |
+| Redis               | _not published_          | Reachable only from inside the Compose network.                                                                   |
 
 The other six services are deliberately unreachable from the host. They talk to
 each other over the Compose network, and anything the outside world needs goes
@@ -127,16 +160,16 @@ Every auth route lives under `/api/v1/auth` on the gateway. Only `sign-out` is
 protected; the rest are explicitly public because the gateway guard denies any
 route that does not declare `@Public()` or an access level.
 
-| Route | Purpose | Success |
-| --- | --- | --- |
-| `POST /sign-up` | Create a pending account and email a code. | `201` |
-| `POST /verify-email` | Consume the code, activate the account, mint the first token pair. | `200` |
-| `POST /resend-verification` | Issue a fresh sign-up code, subject to the durable resend window. | `200` |
-| `POST /sign-in` | Password check; pending accounts get `verificationRequired: true` and no tokens. | `200` |
-| `POST /refresh` | Rotate the refresh token and mint a new access token. | `200` |
-| `POST /sign-out` | Revoke the caller's session and tokens. Requires `Authorization: Bearer`. | `200` |
-| `POST /forgot-password` | Email a reset code, or answer identically when the address is unknown. | `202` |
-| `POST /reset-password` | Consume the reset code, change the password and revoke every session. | `200` |
+| Route                       | Purpose                                                                          | Success |
+| --------------------------- | -------------------------------------------------------------------------------- | ------- |
+| `POST /sign-up`             | Create a pending account and email a code.                                       | `201`   |
+| `POST /verify-email`        | Consume the code, activate the account, mint the first token pair.               | `200`   |
+| `POST /resend-verification` | Issue a fresh sign-up code, subject to the durable resend window.                | `200`   |
+| `POST /sign-in`             | Password check; pending accounts get `verificationRequired: true` and no tokens. | `200`   |
+| `POST /refresh`             | Rotate the refresh token and mint a new access token.                            | `200`   |
+| `POST /sign-out`            | Revoke the caller's session and tokens. Requires `Authorization: Bearer`.        | `200`   |
+| `POST /forgot-password`     | Email a reset code, or answer identically when the address is unknown.           | `202`   |
+| `POST /reset-password`      | Consume the reset code, change the password and revoke every session.            | `200`   |
 
 The token model:
 
@@ -237,6 +270,25 @@ npm run format
 npm run test:e2e  # needs Docker, and RESETS the local database volumes
 ```
 
+```bash
+# the integration tier: real Postgres and Redis, no services
+docker compose stop gateway identity catalog inventory booking payment notification
+docker compose up -d postgres redis
+npm run test:int
+docker compose up -d   # put the services back
+npm run reset          # the tier emptied the seed; this puts it back
+```
+
+**The application services must be stopped for `test:int`, and that is not
+optional.** The tier owns the databases between tests: it empties each
+service's tables, which needs an exclusive lock on all of them at once. A
+running service always has a transaction open — its outbox relay and its
+workers poll continuously — so the tier queues behind it, and a queued
+exclusive lock then blocks the service's own next query. The two wait on each
+other, and the only symptom is a test that never finishes. The tier now gives
+up after five seconds and prints the commands above, but it still cannot run
+until the services are down.
+
 The e2e suite proves the per-service database credentials really are isolated,
 then drives the event backbone end to end: demo 1 (notification stopped, sign-up
 still answers, email arrives on restart), demo 2 (a republished envelope yields
@@ -294,7 +346,44 @@ in `docker-compose.yml`, and nothing else.
 
 ## Reviewer Flow & Demo Scenarios
 
+### The whole journey, as one command
+
+Everything below is also a script. Each step asserts what the services
+returned or recorded, so a reviewer does not have to read along and judge:
+
+```bash
+docker compose up -d
+docker compose run --rm seeder
+npm run demo
+```
+
+It signs up in Arabic, reads the code out of Mailpit, is refused a hold until
+the profile is complete, searches again with a departure window and a fare
+ceiling, holds three seats, saves a card, is told a 3-D Secure card needs
+authentication, pays with the saved one, checks each ticket's signed QR, share
+link and PDF, cancels one and follows its refund, has an operator delay and
+then cancel the trip, kills payment mid-saga and reconciles, and ends by
+finding the booking in Jaeger. It runs twice in a row without a reset.
+
+**[docs/go-live.md](docs/go-live.md) maps each of the fourteen acceptance
+criteria to the test, check or measurement that proves it**, and says plainly
+what is not covered.
+
+The other checks a reviewer can run, each of which fails loudly rather than
+reporting a number nobody verified:
+
+| Command                                                 | Answers                                                                                             |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `npm run check:clean-clone`                             | does a fresh clone of this repository reach a running, seeded system by following this README?      |
+| `npm run scan:secrets`                                  | is there a secret anywhere in the git history?                                                      |
+| `npm run scan:logs`                                     | did any personal data reach a service log?                                                          |
+| `npm run check:catalogue:events`                        | does [docs/event-catalogue.md](docs/event-catalogue.md) match what the code publishes and consumes? |
+| `npm run check:deadlines`                               | does every gRPC call have a deadline, and does each fit inside its caller's?                        |
+| `npm run check:rules-are-tested`                        | if a business rule is deliberately broken, does a test fail?                                        |
+| `npm run load:contention` then `npm run load:invariant` | can two travellers ever hold the same seat?                                                         |
+
 ### Happy Path
+
 1. Boot the stack:
    ```bash
    cp .env.example .env
@@ -305,7 +394,7 @@ in `docker-compose.yml`, and nothing else.
    docker compose ps            # the four infra containers report healthy
    curl -s http://localhost:3000/health/ready
    ```
-   *Expected:* the four infrastructure containers report `healthy`, and the
+   _Expected:_ the four infrastructure containers report `healthy`, and the
    readiness report's top-level `status` is `ready`. The route reports rather
    than returning `503`, so read the field. The seven app containers have no
    Compose healthcheck, so `ps` alone is not enough. The operator and conductor
@@ -318,20 +407,20 @@ in `docker-compose.yml`, and nothing else.
    ```bash
    curl -i -H "Accept-Language: ar" http://localhost:3000/health
    ```
-   *Expected:* Unified envelope with Arabic message, status `ready`, and a generated `correlationId`.
+   _Expected:_ Unified envelope with Arabic message, status `ready`, and a generated `correlationId`.
 4. Trace correlation ID across all services:
    ```bash
    # Extract correlationId from the response and grep logs:
    docker compose logs | grep "<correlation-id>"
    ```
-   *Expected:* Log lines from gateway and all downstream services carrying that exact correlation ID in single-line JSON format, with sensitive credentials and personal data (passwords, tokens, PINs, card numbers, unmasked emails) redacted.
+   _Expected:_ Log lines from gateway and all downstream services carrying that exact correlation ID in single-line JSON format, with sensitive credentials and personal data (passwords, tokens, PINs, card numbers, unmasked emails) redacted.
 5. Sign up and watch the verification email arrive:
    ```bash
    curl -s -X POST http://localhost:3000/api/v1/auth/sign-up \
      -H 'content-type: application/json' \
      -d '{"email":"reviewer@example.com","password":"Str0ng!Passw0rd","language":"en"}'
    ```
-   *Expected:* `201` with the bilingual response envelope and a masked email.
+   _Expected:_ `201` with the bilingual response envelope and a masked email.
    The account, password hash, code hash, resend counter and outbox events
    committed together; within about a second the email appears at
    <http://localhost:8025>. `language: "en"` selects the English body; `"ar"`
@@ -343,7 +432,7 @@ in `docker-compose.yml`, and nothing else.
      -H 'content-type: application/json' \
      -d '{"email":"reviewer@example.com","code":"123456"}'
    ```
-   *Expected:* `200` with `accessToken`, `refreshToken`, `tokenType: "Bearer"`
+   _Expected:_ `200` with `accessToken`, `refreshToken`, `tokenType: "Bearer"`
    and the account id. A wrong code returns `INVALID_VERIFICATION_CODE` and
    still consumes an attempt; a verified account can sign in:
    ```bash
@@ -365,7 +454,7 @@ in `docker-compose.yml`, and nothing else.
      -H "authorization: Bearer $ACCESS" \
      -d "{\"refreshToken\":\"$REFRESH\"}"
    ```
-   *Expected:* refresh returns a new pair; sign-out returns
+   _Expected:_ refresh returns a new pair; sign-out returns
    `{ "revoked": true }`. Reusing the old access token returns `401` with
    `TOKEN_REVOKED` once the gateway has consumed the revocation event (usually
    within a second). Reusing the refresh token returns `SESSION_REVOKED`.
@@ -375,14 +464,14 @@ in `docker-compose.yml`, and nothing else.
      -H 'content-type: application/json' \
      -d '{"email":"reviewer@example.com"}'
    ```
-   *Expected:* `202` whether or not the address exists. Read the six-digit
+   _Expected:_ `202` whether or not the address exists. Read the six-digit
    reset code from Mailpit, then:
    ```bash
    curl -s -X POST http://localhost:3000/api/v1/auth/reset-password \
      -H 'content-type: application/json' \
      -d '{"email":"reviewer@example.com","code":"654321","newPassword":"N3w!Passw0rd"}'
    ```
-   *Expected:* `200` with `{ "reset": true }`. Every session and refresh token
+   _Expected:_ `200` with `{ "reset": true }`. Every session and refresh token
    for the account is revoked, including sessions that did not request the
    reset; the old password no longer signs in.
 9. Prove the async hop is not a lost update:
@@ -393,38 +482,39 @@ in `docker-compose.yml`, and nothing else.
      -d '{"email":"reviewer-2@example.com","password":"Str0ng!Passw0rd","language":"ar"}'
    docker compose start notification
    ```
-   *Expected:* the second sign-up still returns `201` immediately; the email
+   _Expected:_ the second sign-up still returns `201` immediately; the email
    arrives once notification restarts. The full set of failure demos is in
    [Unhappy Demo Paths](#unhappy-demo-paths) below.
 
 ### Unhappy Demo Paths
+
 1. **Configuration Fails Fast**: Remove a required variable from identity's environment:
    ```bash
    docker compose run --rm -e DATABASE_URL="" identity
    ```
-   *Expected:* Identity refuses to boot, prints `Configuration error: Missing required environment variable 'DATABASE_URL'`, never prints secret values, and exits with code 1.
+   _Expected:_ Identity refuses to boot, prints `Configuration error: Missing required environment variable 'DATABASE_URL'`, never prints secret values, and exits with code 1.
 2. **Postgres Outage Recovery**:
    ```bash
    docker compose stop postgres
    curl -i http://localhost:3000/health
    ```
-   *Expected:* Gateway reports downstream services not ready (HTTP 503).
+   _Expected:_ Gateway reports downstream services not ready (HTTP 503).
    ```bash
    docker compose start postgres
    curl -i http://localhost:3000/health
    ```
-   *Expected:* Services automatically recover on their own and report ready again.
+   _Expected:_ Services automatically recover on their own and report ready again.
 3. **Redis Outage (Degraded, Not Dead)**:
    ```bash
    docker compose stop redis
    curl -i http://localhost:3000/health
    ```
-   *Expected:* Services keep answering (HTTP 200), reporting status `degraded` and `redis: "unavailable"`.
+   _Expected:_ Services keep answering (HTTP 200), reporting status `degraded` and `redis: "unavailable"`.
 4. **Graceful Shutdown**:
    ```bash
    docker compose stop identity
    ```
-   *Expected:* Service stops accepting new traffic, finishes in-flight requests, closes connections, and exits cleanly with code 0.
+   _Expected:_ Service stops accepting new traffic, finishes in-flight requests, closes connections, and exits cleanly with code 0.
 
 ## Postman Collection
 
@@ -434,6 +524,7 @@ A complete Postman Collection and Environment are provided in `postman/`:
 - **Environment**: [`postman/train-app-local.postman_environment.json`](postman/train-app-local.postman_environment.json)
 
 ### Importing into Postman
+
 1. Open Postman -> click **Import**.
 2. Select both JSON files from the `postman/` folder.
 3. Select the **Train App - Local Environment** active environment.
@@ -455,12 +546,14 @@ It needs two things first:
 
 1. A verified traveller. Run **Authentication (Gateway) > Sign In**; the folder inherits the bearer `{{accessToken}}` it stores. Search has no guest mode.
 2. Trips on a date you can actually search, loaded once catalog has migrated:
+
    ```bash
    npm run catalog:seed:today
    ```
+
    The `searchFrom`, `searchTo`, `searchUnservedFrom`, `searchTravelClassId` and `searchTrainNumber` variables are that network's fixed ids. `searchDepartureDate` is filled in automatically with the Cairo date three days out -- the day this seed puts trips on -- whenever it is left blank.
 
-   > `docker compose exec catalog npm run catalog:seed` is the third option, and the only one that publishes through the domain: it creates a timetable and lets trip generation produce the dated trips and their events, the way the operations API does. Use it when you care about the publishing path rather than about search fixtures. It runs the compiled seed from `dist/`; on the host, build first with `npm run catalog:seed:build`. [apps/catalog/README.md](apps/catalog/README.md) explains what generates trips, how fares are modelled, and the two daylight-saving decisions.
+   > `docker compose exec catalog npm run catalog:seed` is the third option, and the only one that publishes through the domain: it creates a timetable and lets trip generation produce the dated trips and their events, the way the operations API does. Use it when you care about the publishing path rather than about search fixtures. It runs the compiled seed from `dist/`; on the host, build first with `npm run build`. [apps/catalog/README.md](apps/catalog/README.md) explains what generates trips, how fares are modelled, and the two daylight-saving decisions.
 
    > `npm run catalog:seed:search` loads the same network but keeps the fixture's **June 2026** dates. The integration specs search those with a frozen clock; a Postman request cannot, because the real booking window is thirty days from today. Use `catalog:seed:today` for anything you drive by hand, and `catalog:seed:search` only when you want the fixture's own dates in the database.
 
@@ -468,16 +561,16 @@ It needs two things first:
 
 The same folder continues with the second half of the story:
 
-| Request | What it shows |
-| --- | --- |
-| **Filtered and Sorted Search** | A departure window in Cairo wall-clock time, a fare ceiling in piastres, and `sort` -- plus `filterOptions`, which describes the day *before* the filters apply so a client can always undo one |
-| **Filter by Train Type** | `trainTypeIds` as CSV; a query string has no arrays, and the repeated-key form changes shape with the number of values |
-| **Empty Result - Filters Excluded All** | There *are* trains that day, so the sentence names the filters rather than sending the traveller back to the date picker |
-| **Round Trip - Outbound Leg** | The first of two calls. The return date does not change this list; it lets BR-20 refuse an impossible one up front, and makes the recent-search entry a round trip. Stores `{{outboundTripId}}` |
-| **Round Trip - Return Leg** | The second list, bounded by the chosen trip's arrival -- which the server reads itself, so no arrival time is sent |
-| **Round Trip - Refusal, Return Before Departure** | The BR-20 refusal, naming `returnDate` and carrying the range to pick from |
-| **A Trip's Stops** | What the design's "4 Stops" opens: the passenger's own segment, in travel order, each stop with its Cairo time |
-| **Recent Searches** | The last five, newest first |
+| Request                                           | What it shows                                                                                                                                                                                   |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Filtered and Sorted Search**                    | A departure window in Cairo wall-clock time, a fare ceiling in piastres, and `sort` -- plus `filterOptions`, which describes the day _before_ the filters apply so a client can always undo one |
+| **Filter by Train Type**                          | `trainTypeIds` as CSV; a query string has no arrays, and the repeated-key form changes shape with the number of values                                                                          |
+| **Empty Result - Filters Excluded All**           | There _are_ trains that day, so the sentence names the filters rather than sending the traveller back to the date picker                                                                        |
+| **Round Trip - Outbound Leg**                     | The first of two calls. The return date does not change this list; it lets BR-20 refuse an impossible one up front, and makes the recent-search entry a round trip. Stores `{{outboundTripId}}` |
+| **Round Trip - Return Leg**                       | The second list, bounded by the chosen trip's arrival -- which the server reads itself, so no arrival time is sent                                                                              |
+| **Round Trip - Refusal, Return Before Departure** | The BR-20 refusal, naming `returnDate` and carrying the range to pick from                                                                                                                      |
+| **A Trip's Stops**                                | What the design's "4 Stops" opens: the passenger's own segment, in travel order, each stop with its Cairo time                                                                                  |
+| **Recent Searches**                               | The last five, newest first                                                                                                                                                                     |
 
 Three things worth knowing:
 
@@ -487,4 +580,3 @@ Three things worth knowing:
   ```bash
   npm run catalog:seed:today -- --clear-recent
   ```
-

@@ -22,6 +22,7 @@ import {
   CATALOG_TABLES,
   closeCatalogDataSource,
 } from './support/catalog-database.js';
+import { truncateBounded } from './support/truncate.js';
 
 /**
  * Fare, audit, FareChanged outbox event and idempotency key commit together.
@@ -83,7 +84,9 @@ describe('changing a fare', () => {
   });
 
   beforeEach(async () => {
-    await source.query(
+    await truncateBounded(
+      source,
+      'catalog',
       `TRUNCATE TABLE ${CATALOG_TABLES.join(', ')}, operations_audit, operations_request, outbox_event CASCADE`,
     );
     await seedCatalogue(source);

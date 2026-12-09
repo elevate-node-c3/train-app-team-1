@@ -10,6 +10,8 @@ import {
   waitFor,
   waitForConsumer,
   waitForGateway,
+  composeUpBuild,
+  FULL_STACK,
 } from './support/stack.js';
 
 /**
@@ -26,10 +28,12 @@ const SIGNUPS = 6;
 /** Longer than a handler takes, so a drain is a drain and not a kill. */
 const STOP_GRACE_SECONDS = 30;
 
+// Bring the stack up rather than inheriting one from whichever file ran last.
 beforeAll(async () => {
+  composeUpBuild(FULL_STACK);
   await waitForGateway();
   await waitForConsumer(EMAIL_QUEUE);
-}, 300_000);
+}, 900_000);
 
 describe('AC-10: SIGTERM drains rather than drops', () => {
   it('loses no message and sends no duplicate when stopped mid-flight', async () => {
@@ -48,7 +52,10 @@ describe('AC-10: SIGTERM drains rather than drops', () => {
 
     // The gateway never depended on notification, so every sign-up succeeded.
     for (const result of results) {
-      expect(result.status, 'sign-up is unaffected by notification').toBeLessThan(400);
+      expect(
+        result.status,
+        'sign-up is unaffected by notification',
+      ).toBeLessThan(400);
     }
 
     // Nothing may be stuck in an unacknowledged state: a message is either

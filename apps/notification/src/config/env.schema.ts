@@ -43,7 +43,27 @@ const retryDelays = Joi.string()
 
 export const notificationEnvSchema = commonEnvSchema.keys({
   IDENTITY_GRPC_URL: Joi.string().empty('').default('identity:50051'),
-  NOTIFICATION_IDENTITY_SERVICE_KEY: Joi.string().empty('').min(32).optional(),
+  /**
+   * Required, despite having been optional on the belief that it only
+   * backfilled "a historical booking". It does not: a traveller's address and
+   * language reach notification *only* through this lookup. The
+   * `identity.profile.completed` event carries accountId, fullName and
+   * completedAt, and its consumer stores exactly those — never an address. So
+   * without this key every confirmation, refund and cancellation e-mail fails,
+   * for every traveller, and `retryIndefinitely` means they fail forever.
+   *
+   * Refusing to boot is the smaller harm: a blank value cost a whole demo run
+   * and left no log at all until the consumer was taught to speak up.
+   */
+  NOTIFICATION_IDENTITY_SERVICE_KEY: Joi.string()
+    .empty('')
+    .min(32)
+    .required()
+    .messages({
+      'any.required':
+        "Missing required environment variable 'NOTIFICATION_IDENTITY_SERVICE_KEY': " +
+        'without it no traveller e-mail can be addressed. Run `npm run keys:generate`.',
+    }),
   SMTP_HOST: Joi.string().required().messages({
     'any.required': "Missing required environment variable 'SMTP_HOST'",
   }),

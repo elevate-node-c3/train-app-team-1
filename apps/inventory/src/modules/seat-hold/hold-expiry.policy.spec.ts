@@ -137,6 +137,9 @@ describe('calculateHoldExpiry', () => {
 });
 
 describe('calculateHoldExtension', () => {
+  // The expected time is written out rather than computed from
+  // EXTENSION_DURATION_MS: an assertion built from the constant it is meant to
+  // pin moves when the constant moves, and passes whatever the constant says.
   it('adds the full five minutes when the sale stays open', () => {
     const extended = calculateHoldExtension({
       now: at('2026-01-15T10:05:00.000Z'),
@@ -144,11 +147,11 @@ describe('calculateHoldExtension', () => {
       originDepartureTimes: [at('2026-01-15T12:00:00.000Z')],
     });
 
-    expect(extended).toEqual(
-      new Date(
-        at('2026-01-15T10:15:00.000Z').getTime() + EXTENSION_DURATION_MS,
-      ),
-    );
+    expect(extended).toEqual(at('2026-01-15T10:20:00.000Z'));
+  });
+
+  it('extends by five minutes and not by whatever the constant says', () => {
+    expect(EXTENSION_DURATION_MS).toBe(5 * 60 * 1000);
   });
 
   it('caps the extension at the earliest current sales cutoff', () => {

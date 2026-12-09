@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { ErrorCode } from '@app/contracts';
 import { RATE_LIMIT_KEY, type RateLimitOptions } from '@app/common';
+import { rateLimitMultiplierFromEnv } from '../../config/security-settings.js';
 import { RateLimitStore } from '../security/stores/rate-limit.store.js';
 
 /** Hash route, IP, and email so Redis keys contain no personal data. */
@@ -41,10 +42,9 @@ export class RateLimitGuard implements CanActivate {
     const key = `${options.bucket}:${digest(`${address}|${email}`)}`;
 
     const hit = await this.store.increment(key, options.windowSeconds);
+    const budget = Math.ceil(options.limit * rateLimitMultiplierFromEnv());
     // Halve the budget because local counters cannot coordinate across instances.
-    const limit = hit.degraded
-      ? Math.max(1, Math.ceil(options.limit / 2))
-      : options.limit;
+    const limit = hit.degraded ? Math.max(1, Math.ceil(budget / 2)) : budget;
 
     if (hit.count > limit) {
       response.setHeader('Retry-After', String(options.windowSeconds));

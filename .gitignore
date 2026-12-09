@@ -55,6 +55,12 @@ CLAUDE.md
 .env.production.local
 .env.local
 
+# Live access tokens for the load runs; regenerate with `npm run load:provision`.
+/load/travellers.json
+
+# Output of `npm run scan:secrets` when it is written into the tree.
+/.gitleaks-report.json
+
 # Local JWT keys; generate with `npm run keys:generate`.
 # Keep private keys out of Git to prevent forged tokens.
 *.pem

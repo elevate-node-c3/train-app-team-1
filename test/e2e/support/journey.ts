@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addCivilDays, cairoToday } from '@app/contracts';
 import {
   DEFAULT_PASSWORD,
   GATEWAY_URL,
@@ -175,11 +176,17 @@ export async function searchTrips(
   );
 }
 
-/** Three days out is where the seed puts its trips. */
+/**
+ * Three days out is where the seed puts its trips — counted in Cairo, because
+ * that is what the seed counts in (`today-trips.ts` uses `cairoToday`).
+ *
+ * Doing this in UTC is wrong for two hours every night: at 22:10 UTC it is
+ * already tomorrow in Cairo, so UTC+3 names the day before the seed's, the
+ * search comes back empty, and it reads as a missing seed rather than a date
+ * bug.
+ */
 export function seededDepartureDate(): string {
-  const date = new Date();
-  date.setDate(date.getDate() + 3);
-  return date.toISOString().slice(0, 10);
+  return addCivilDays(cairoToday(new Date()), 3);
 }
 
 export interface HeldBooking {
